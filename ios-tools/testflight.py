@@ -403,6 +403,7 @@ def submit_version(asc, app, build, short_version, review_type, listing=None):
               {'data': {'type': 'builds', 'id': build}})
   if listing:
     app_store_listing(asc, app, version['id'], listing)
+    free_price(asc, app)
 
   # A submission that never went out, or that App Review sent back, can take
   # the version; App Store Connect allows one open submission per platform.
@@ -434,6 +435,29 @@ def submit_version(asc, app, build, short_version, review_type, listing=None):
       'data': {'type': 'reviewSubmissions', 'id': submission['id'],
                'attributes': {'submitted': True}}})
   print(f'Submitted {short_version} for review ({review_type}).')
+
+
+def free_price(asc, app):
+  """Makes the app free, if it has no price yet, which App Review needs."""
+  # An app without a price answers 404 for its prices.
+  try:
+    if asc.get(f'/appPriceSchedules/{app}/manualPrices')['data']:
+      return
+  except SystemExit:
+    pass
+  free = next(p for p in asc.get(f'/apps/{app}/appPricePoints'
+                                 '?filter[territory]=USA&limit=200')['data']
+              if float(p['attributes']['customerPrice']) == 0)
+  asc.post('/appPriceSchedules', {
+      'data': {'type': 'appPriceSchedules', 'relationships': {
+          'app': {'data': {'type': 'apps', 'id': app}},
+          'baseTerritory': {'data': {'type': 'territories', 'id': 'USA'}},
+          'manualPrices': {'data': [{'type': 'appPrices', 'id': '${free}'}]}}},
+      'included': [{'type': 'appPrices', 'id': '${free}',
+                    'attributes': {'startDate': None},
+                    'relationships': {'appPricePoint': {'data': {
+                        'type': 'appPricePoints', 'id': free['id']}}}}]})
+  print('Made the app free.')
 
 
 def upsert(asc, existing, kind, attributes, relationships):
