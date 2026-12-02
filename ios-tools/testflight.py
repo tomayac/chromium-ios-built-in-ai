@@ -143,6 +143,15 @@ def package(app_path, identity, profile, bundle_identifier, build_number,
     # Chromium uses standard encryption only (TLS through BoringSSL and the
     # system), which is exempt from export documentation.
     info['ITSAppUsesNonExemptEncryption'] = False
+    # Chromium declares background audio so web media keeps playing, which App
+    # Review does not accept for a browser without a media feature of its own
+    # (Guideline 2.5.4). The App Store build goes without it.
+    modes = [mode for mode in info.get('UIBackgroundModes', [])
+             if mode != 'audio']
+    if modes:
+      info['UIBackgroundModes'] = modes
+    else:
+      info.pop('UIBackgroundModes', None)
     with open(info_path, 'wb') as f:
       plistlib.dump(info, f, fmt=plistlib.FMT_BINARY
                     if raw.startswith(b'bplist') else plistlib.FMT_XML)
