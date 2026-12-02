@@ -11,13 +11,17 @@ released it by now, opens an issue that mentions the owner, with the command
 to run by hand. Once the release is out, it closes the issue again.
 
 Usage (in the release watchdog workflow, with `GH_TOKEN` set):
-  release_watchdog.py
+  release_watchdog.py [--test]
+
+`--test` opens the reminder right away, marked as a test, to check that it
+gets noticed.
 """
 
 import datetime
 import json
 import os
 import subprocess
+import sys
 import urllib.request
 
 TOOLS = os.path.dirname(os.path.abspath(__file__))
@@ -71,7 +75,10 @@ def main():
   print(f'Chrome iOS Stable {version}, out since {published:%Y-%m-%d %H:%M} UTC. '
         f'Released: {released}.')
 
-  if version_key(released) >= version_key(version):
+  test = '--test' in sys.argv
+  if test:
+    version, released = '999.0.0.0', version
+  elif version_key(released) >= version_key(version):
     for issue in open_reminders():
       gh('issue', 'close', str(issue['number']), '--comment',
          f'Chrome {released} is released. Closing.')
@@ -79,10 +86,10 @@ def main():
     return
 
   due = deadline(published)
-  if now < due:
+  if not test and now < due:
     print(f'The Mac has until {due:%Y-%m-%d %H:%M} UTC to release it.')
     return
-  title = TITLE.format(version=version)
+  title = ('[Test] ' if test else '') + TITLE.format(version=version)
   if any(issue['title'] == title for issue in open_reminders()):
     print(f'"{title}" is open already.')
     return
@@ -95,6 +102,9 @@ Turn on the Mac, make sure the SanDisk volume is mounted, and paste this in any 
 ```
 
 It builds both apps and starts the release workflow, which releases them on AltStore Classic, TestFlight, and the App Store. This issue closes itself once the release is out.'''
+  if test:
+    body += ('\n\n**This is a test of the release reminder.** No release is '
+             'due; close this issue.')
   url = gh('issue', 'create', '--title', title, '--body', body).strip()
   print(f'Opened {url}.')
 
