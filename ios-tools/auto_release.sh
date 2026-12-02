@@ -20,7 +20,9 @@ GITHUB_REPO=tomayac/chromium-ios-built-in-ai
 VOLUME=/Volumes/SanDisk
 RELEASE_LOGS=${RELEASE_LOGS:-$VOLUME/chromium/release-tools/logs}
 
-export PATH="/opt/homebrew/bin:$VOLUME/chromium/depot_tools:$HOME/bin/depot_tools:/usr/bin:/bin:/usr/sbin:/sbin"
+# `/usr/local/bin` has `gcert`, by which depot_tools tells a corp machine,
+# which may use Chromium's remote build service.
+export PATH="/opt/homebrew/bin:/usr/local/bin:$VOLUME/chromium/depot_tools:$HOME/bin/depot_tools:/usr/bin:/bin:/usr/sbin:/sbin"
 export DEVELOPER_DIR=${DEVELOPER_DIR:-$VOLUME/xcode/sdk/Xcode.app/Contents/Developer}
 export TMPDIR=${TMPDIR_OVERRIDE:-$VOLUME/tmp}
 # Pushes go over HTTPS with gh's token, so nothing asks for an SSH passphrase.
