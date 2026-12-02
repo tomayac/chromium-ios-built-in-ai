@@ -99,6 +99,15 @@
       ],
       "versions": [
         {
+          "version": "158.8127.86",
+          "buildVersion": "158.0.8127.86",
+          "date": "2026-12-02",
+          "localizedDescription": "Catches up with Chrome 158.0.8127.86.",
+          "downloadURL": "https://github.com/tomayac/chromium-ios-built-in-ai/releases/download/v158.0.8127.86/BuiltInAIBrowserBlink-158.0.8127.86.ipa",
+          "size": 159602514,
+          "minOSVersion": "26.0"
+        },
+        {
           "version": "157.8092.0",
           "buildVersion": "157.0.8092.0",
           "date": "2026-10-22",
