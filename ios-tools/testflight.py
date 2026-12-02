@@ -138,6 +138,21 @@ def swift_support(app, work):
   return True
 
 
+def references(app_path, name):
+  """Whether the app's executable or one of its frameworks contains `name`."""
+  binaries = [os.path.join(app_path, 'Chromium')]
+  frameworks = os.path.join(app_path, 'Frameworks')
+  for entry in os.listdir(frameworks) if os.path.isdir(frameworks) else []:
+    if entry.endswith('.framework'):
+      binaries.append(os.path.join(frameworks, entry, entry[:-len('.framework')]))
+  for binary in binaries:
+    if os.path.exists(binary):
+      with open(binary, 'rb') as f:
+        if name in f.read():
+          return True
+  return False
+
+
 def package(app_path, identity, profile, bundle_identifier, build_number,
             out_dir, device_family=None):
   """Re-signs a copy of the app for the App Store and zips it as an .ipa.
@@ -164,6 +179,12 @@ def package(app_path, identity, profile, bundle_identifier, build_number,
     info['ITSAppUsesNonExemptEncryption'] = False
     if device_family:
       info['UIDeviceFamily'] = device_family
+    # Blink's Web Bluetooth references CoreBluetooth, for which App Store
+    # Connect wants a purpose string (ITMS-90683), used or not.
+    if ('NSBluetoothAlwaysUsageDescription' not in info
+        and references(app_path, b'CBCentralManager')):
+      info['NSBluetoothAlwaysUsageDescription'] = (
+          'Web pages you visit can ask to connect to Bluetooth devices nearby.')
     # Chromium declares background audio so web media keeps playing, which App
     # Review does not accept for a browser without a media feature of its own
     # (Guideline 2.5.4). The App Store build goes without it.
