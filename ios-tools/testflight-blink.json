@@ -1,0 +1,17 @@
+{
+  "description": "An experimental web browser for iOS built from Chromium with its own Blink engine, where the built-in AI APIs (LanguageModel, Summarizer, Writer, Rewriter, Translator, and LanguageDetector) are Chrome's own, backed by Apple Foundation Models or by Gemma 4 on devices without Apple Intelligence. Blink runs in the app's own process, without JIT. Try the test pages at https://tomayac.github.io/chromium-ios-built-in-ai/.",
+  "deviceFamily": [
+    1
+  ],
+  "review": {
+    "notes": "An experimental web browser built from Chromium, using Chromium's Blink engine instead of WebKit. Blink runs in the app's own process with JavaScript interpreted (no JIT), and the app does not use BrowserEngineKit or any browser engine entitlement. It gives web pages Chrome's built-in AI APIs, answered on device. No account is needed. To try it, open https://tomayac.github.io/chromium-ios-built-in-ai/apis.html in the app. On devices without Apple Intelligence, the first prompt downloads a 2 GB model from Hugging Face."
+  },
+  "appStore": {
+    "subtitle": "Chrome's AI APIs, on Blink",
+    "keywords": "browser,AI,on-device,Blink,Chromium,Gemma,Prompt API,Summarizer,Translator,Writer",
+    "promotionalText": "Chromium's Blink engine with Chrome's built-in AI APIs, running entirely on your device.",
+    "screenshots": {
+      "APP_IPHONE_65": "appstore/blink-iphone.png"
+    }
+  }
+}

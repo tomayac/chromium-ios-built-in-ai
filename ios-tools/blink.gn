@@ -1,0 +1,20 @@
+# Copyright 2026 Google LLC
+# SPDX-License-Identifier: Apache-2.0
+#
+# What the build with Blink changes in `release.gn`. `catch_up.py` replaces
+# these args there, and adds the ones it doesn't have.
+#
+# Blink runs in the app's own process and without JIT, as on tvOS, and without
+# BrowserEngineKit, so the app needs none of the browser engine entitlements.
+# Web content then shares the browser's process, unsandboxed, and JavaScript
+# runs interpreted.
+
+use_blink = true
+ios_blink_single_process = true
+use_browser_engine_kit = false
+ios_chromium_bundle_id = "com.tomayac.chromium.blink.ios.dev"
+ios_application_icons_target = "//ios/chrome/app/resources:built_in_ai_blink_icons"
+
+# AAC for the Prompt API's audio input, as in Chrome.
+proprietary_codecs = true
+ffmpeg_branding = "Chrome"

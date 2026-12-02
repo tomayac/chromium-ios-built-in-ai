@@ -56,6 +56,21 @@ def profile_entitlements(path):
   return {k: v for k, v in entitlements.items() if k not in PROFILE_ONLY}
 
 
+def merged(base, override):
+  """`base` with the settings of `override`, merging dictionaries.
+
+  `screenshots` is the exception: another app's replace them all.
+  """
+  result = dict(base)
+  for key, value in override.items():
+    if (isinstance(value, dict) and isinstance(result.get(key), dict)
+        and key != 'screenshots'):
+      result[key] = merged(result[key], value)
+    else:
+      result[key] = value
+  return result
+
+
 def find_app(asc, bundle_identifier):
   listing = asc.get(f'/apps?filter[bundleId]={bundle_identifier}')
   apps = [a for a in listing['data']
@@ -124,8 +139,12 @@ def swift_support(app, work):
 
 
 def package(app_path, identity, profile, bundle_identifier, build_number,
-            out_dir):
-  """Re-signs a copy of the app for the App Store and zips it as an .ipa."""
+            out_dir, device_family=None):
+  """Re-signs a copy of the app for the App Store and zips it as an .ipa.
+
+  `device_family` replaces the devices the app supports, such as [1] for an
+  iPhone-only app, which needs no iPad screenshots.
+  """
   work = tempfile.mkdtemp()
   try:
     copy = os.path.join(work, 'Payload', 'Chromium.app')
@@ -143,6 +162,8 @@ def package(app_path, identity, profile, bundle_identifier, build_number,
     # Chromium uses standard encryption only (TLS through BoringSSL and the
     # system), which is exempt from export documentation.
     info['ITSAppUsesNonExemptEncryption'] = False
+    if device_family:
+      info['UIDeviceFamily'] = device_family
     # Chromium declares background audio so web media keeps playing, which App
     # Review does not accept for a browser without a media feature of its own
     # (Guideline 2.5.4). The App Store build goes without it.
@@ -541,6 +562,9 @@ def main():
   parser.add_argument('--app-store', action='store_true',
                       help='submit the build for App Store review, with the '
                       'listing of the appStore part of testflight.json')
+  parser.add_argument('--config-override', metavar='JSON',
+                      help='a file whose settings replace those of '
+                      'testflight.json, such as the texts of another app')
   parser.add_argument('--skip-upload', metavar='BUILD_NUMBER',
                       help='release an uploaded build instead of a new one')
   args = parser.parse_args()
@@ -558,6 +582,9 @@ def main():
                'testflight.example.json.')
     with open(CONFIG) as f:
       config = json.load(f)
+    if args.config_override:
+      with open(args.config_override) as f:
+        config = merged(config, json.load(f))
 
   if args.skip_upload:
     app = find_app(asc, bundle_identifier)
@@ -575,7 +602,7 @@ def main():
     build_number = next_build_number(asc, app, short_version)
     print(f'Packaging {short_version} ({build_number}).')
     ipa = package(args.app, identity, profile, bundle_identifier, build_number,
-                  args.out)
+                  args.out, (config or {}).get('deviceFamily'))
     print(f'Validating {ipa}.')
     altool('--validate-app', ipa, args.key_id, args.issuer_id)
     print('Uploading.')

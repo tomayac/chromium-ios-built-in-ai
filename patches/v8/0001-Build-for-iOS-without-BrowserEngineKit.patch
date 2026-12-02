@@ -1,0 +1,53 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Thomas Steiner <tomac@google.com>
+Date: Thu, 22 Oct 2026 14:52:33 +0200
+Subject: [PATCH] Build for iOS without BrowserEngineKit
+
+Without BrowserEngineKit, V8 does not link it, and leaves out the JIT
+write protection that BrowserEngineCore provides. Such builds run
+without JIT.
+---
+ BUILD.gn                | 8 +++++++-
+ src/base/build_config.h | 3 ++-
+ 2 files changed, 9 insertions(+), 2 deletions(-)
+
+diff --git a/BUILD.gn b/BUILD.gn
+index d0531ca8895..b6ce98afa59 100644
+--- a/BUILD.gn
++++ b/BUILD.gn
+@@ -1371,6 +1371,12 @@ config("features") {
+     defines += [ "V8_USE_CHECKED_IN_GENERATED_HEADERS" ]
+   }
+ 
++  # Without BrowserEngineKit, the JIT write protection it provides is out of
++  # reach, and V8 has to run without JIT.
++  if (is_ios && !use_browser_engine_kit) {
++    defines += [ "V8_DISABLE_BECORE_JIT_WRITE_PROTECT" ]
++  }
++
+   configs = [
+     ":v8_header_features",
+     ":cppgc_header_features",
+@@ -5952,7 +5958,7 @@ v8_header_set("v8_internal_headers") {
+ 
+   # BrowserEngineKit only exists on iOS itself, not on tvOS and other
+   # iOS-derived platforms, so we need to check `target_platform` here.
+-  if (is_ios && target_platform == "iphoneos") {
++  if (is_ios && target_platform == "iphoneos" && use_browser_engine_kit) {
+     frameworks += [ "BrowserEngineKit.framework" ]
+   }
+ 
+diff --git a/src/base/build_config.h b/src/base/build_config.h
+index ee745539dfd..f1a296cefec 100644
+--- a/src/base/build_config.h
++++ b/src/base/build_config.h
+@@ -46,7 +46,8 @@
+ // BrowserEngineCore JIT write protect is only available on iOS 17.4 and later.
+ #if defined(V8_HOST_ARCH_ARM64) && defined(V8_OS_IOS) && \
+     defined(__IPHONE_17_4) &&                            \
+-    __IPHONE_OS_VERSION_MIN_REQUIRED >= __IPHONE_17_4
++    __IPHONE_OS_VERSION_MIN_REQUIRED >= __IPHONE_17_4 && \
++    !defined(V8_DISABLE_BECORE_JIT_WRITE_PROTECT)
+ #define V8_HAS_BECORE_JIT_WRITE_PROTECT 1
+ #else
+ #define V8_HAS_BECORE_JIT_WRITE_PROTECT 0

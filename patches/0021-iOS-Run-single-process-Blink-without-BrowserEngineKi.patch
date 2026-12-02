@@ -1,0 +1,995 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Thomas Steiner <tomac@chromium.org>
+Date: Thu, 22 Oct 2026 14:52:32 +0200
+Subject: [PATCH] [iOS] Run single-process Blink without BrowserEngineKit
+
+App Store Connect rejects apps that link BrowserEngineKit or
+BrowserEngineCore without the browser engine entitlements, and apps that
+name Core Animation's private remote context API. Single-process Blink
+needs neither, so `use_browser_engine_kit = false` builds it without them:
+
+* The GPU's root layer goes straight into the page's view, in the same
+  process.
+* The page's view takes text through UIKit's `UITextInput`, and key
+  events are `UIPress`es, as on tvOS.
+* The message pump waits with `kevent64()`.
+* `RemoteLayerAPISupported()` is true without naming the private API,
+  so the GPU still builds its layer tree.
+
+`USE_BROWSER_ENGINE_KIT` in build/ios_buildflags.h carries the choice to
+the code, and `base` passes it on to everything that uses it.
+---
+ base/BUILD.gn                                 |  6 ++-
+ base/apple/owned_objc.h                       |  1 +
+ base/apple/owned_objc_types.h                 |  4 +-
+ base/message_loop/message_pump_kqueue.cc      |  9 +++-
+ build/BUILD.gn                                |  6 ++-
+ build/config/apple/mobile_config.gni          |  9 ++++
+ .../input/web_input_event_builders_ios.mm     |  5 +-
+ content/browser/BUILD.gn                      | 15 ++++--
+ .../render_widget_host_view_ios.mm            |  4 +-
+ .../render_widget_host_view_ios_uiview.h      | 20 ++++++--
+ .../render_widget_host_view_ios_uiview.mm     | 47 ++++++++++++++++++-
+ content/gpu/BUILD.gn                          |  5 +-
+ content/gpu/in_process_gpu_thread.cc          | 24 +++++-----
+ content/gpu/in_process_gpu_thread.h           |  5 +-
+ gpu/ipc/service/BUILD.gn                      |  5 +-
+ .../image_transport_surface_overlay_mac.h     |  6 ++-
+ .../image_transport_surface_overlay_mac.mm    | 18 +++++--
+ ui/accelerated_widget_mac/BUILD.gn            |  2 +-
+ .../ca_layer_frame_sink_provider.h            | 12 +++--
+ .../ca_layer_frame_sink_provider.mm           | 23 +++++++--
+ ui/base/cocoa/remote_layer_api.mm             | 17 ++++++-
+ .../keycodes/keyboard_code_conversion_ios.h   |  6 ++-
+ .../keycodes/keyboard_code_conversion_ios.mm  |  7 +--
+ ui/gfx/native_ui_types.h                      |  5 +-
+ 24 files changed, 204 insertions(+), 57 deletions(-)
+
+diff --git a/base/BUILD.gn b/base/BUILD.gn
+index c71d7a643405a..daa7f2acd3dba 100644
+--- a/base/BUILD.gn
++++ b/base/BUILD.gn
+@@ -1155,7 +1155,6 @@ component("base") {
+     "//base/third_party/superfasthash",
+     "//build:blink_buildflags",
+     "//build:branding_buildflags",
+-    "//build:ios_buildflags",
+     "//build/config/compiler:compiler_buildflags",
+     "//third_party/modp_b64",
+   ]
+@@ -1199,6 +1198,9 @@ component("base") {
+     "//base/numerics",
+     "//base/third_party/icu",
+     "//build:chromecast_buildflags",
++
++    # `apple/owned_objc.h` exposes `USE_BROWSER_ENGINE_KIT` to its users.
++    "//build:ios_buildflags",
+     "//build:robolectric_buildflags",
+     "//third_party/abseil-cpp:absl",
+   ]
+@@ -2379,7 +2381,7 @@ component("base") {
+         "message_loop/message_pump_kqueue.cc",
+         "message_loop/message_pump_kqueue.h",
+       ]
+-      if (use_blink) {
++      if (use_browser_engine_kit || (use_blink && target_platform == "tvos")) {
+         frameworks += [ "BrowserEngineCore.framework" ]
+       }
+     }
+diff --git a/base/apple/owned_objc.h b/base/apple/owned_objc.h
+index d9d25b20613f3..a6e8a95211def 100644
+--- a/base/apple/owned_objc.h
++++ b/base/apple/owned_objc.h
+@@ -11,6 +11,7 @@
+ #include "base/base_export.h"
+ #include "build/blink_buildflags.h"
+ #include "build/build_config.h"
++#include "build/ios_buildflags.h"
+ 
+ // This file defines wrappers to allow C++ code to hold references to
+ // Objective-C objects (either strong or weak) without being Objective-C++ code
+diff --git a/base/apple/owned_objc_types.h b/base/apple/owned_objc_types.h
+index c1c942137d212..80d1e40a4d06e 100644
+--- a/base/apple/owned_objc_types.h
++++ b/base/apple/owned_objc_types.h
+@@ -26,11 +26,11 @@ GENERATE_STRONG_OBJC_TYPE(NSEvent)
+ GENERATE_STRONG_OBJC_TYPE(NSObject)
+ GENERATE_STRONG_OBJC_TYPE(UIEvent)
+ #if BUILDFLAG(USE_BLINK)
+-#if BUILDFLAG(IS_IOS_TVOS)
++#if !BUILDFLAG(USE_BROWSER_ENGINE_KIT)
+ GENERATE_STRONG_OBJC_TYPE(UIPress)
+ #else
+ GENERATE_STRONG_OBJC_TYPE(BEKeyEntry)
+-#endif  // BUILDFLAG(IS_IOS_TVOS)
++#endif  // !BUILDFLAG(USE_BROWSER_ENGINE_KIT)
+ #endif  // BUILDFLAG(USE_BLINK)
+ #endif
+ 
+diff --git a/base/message_loop/message_pump_kqueue.cc b/base/message_loop/message_pump_kqueue.cc
+index dac089f10e420..34331418d850c 100644
+--- a/base/message_loop/message_pump_kqueue.cc
++++ b/base/message_loop/message_pump_kqueue.cc
+@@ -20,8 +20,13 @@
+ #include "base/task/task_features.h"
+ #include "base/time/time_override.h"
+ #include "build/blink_buildflags.h"
++#include "build/ios_buildflags.h"
+ 
+-#if BUILDFLAG(IS_IOS) && BUILDFLAG(USE_BLINK)
++// Blink on tvOS, and on iOS with BrowserEngineKit, waits through
++// BrowserEngineCore's `be_kevent64()`.
++#if BUILDFLAG(IS_IOS) && BUILDFLAG(USE_BLINK) && \
++    (BUILDFLAG(IS_IOS_TVOS) || BUILDFLAG(USE_BROWSER_ENGINE_KIT))
++#define USE_BE_KEVENT64
+ #include <BrowserEngineCore/BEkevent.h>
+ #endif
+ 
+@@ -54,7 +59,7 @@ int platform_kevent64(int kq,
+                       struct kevent64_s* eventlist,
+                       int nevents,
+                       unsigned int flags) {
+-#if BUILDFLAG(IS_IOS) && BUILDFLAG(USE_BLINK)
++#if defined(USE_BE_KEVENT64)
+   return be_kevent64(kq, changelist, nchanges, eventlist, nevents, flags);
+ #else
+   return kevent64(kq, changelist, nchanges, eventlist, nevents, flags, nullptr);
+diff --git a/build/BUILD.gn b/build/BUILD.gn
+index 3cddfa5da50a4..d2dbc2ba7b49c 100644
+--- a/build/BUILD.gn
++++ b/build/BUILD.gn
+@@ -89,7 +89,11 @@ buildflag_header("robolectric_buildflags") {
+ buildflag_header("ios_buildflags") {
+   header = "ios_buildflags.h"
+   _is_ios_app_extension = is_ios && ios_is_app_extension
+-  flags = [ "IS_IOS_APP_EXTENSION=$_is_ios_app_extension" ]
++  _use_browser_engine_kit = is_ios && use_browser_engine_kit
++  flags = [
++    "IS_IOS_APP_EXTENSION=$_is_ios_app_extension",
++    "USE_BROWSER_ENGINE_KIT=$_use_browser_engine_kit",
++  ]
+ }
+ 
+ #
+diff --git a/build/config/apple/mobile_config.gni b/build/config/apple/mobile_config.gni
+index e1f469c135e77..b6144e1a701c2 100644
+--- a/build/config/apple/mobile_config.gni
++++ b/build/config/apple/mobile_config.gni
+@@ -137,3 +137,12 @@ if (is_ios || is_watchos) {
+     assert(use_blink, "tvOS builds require use_blink=true")
+   }
+ }
++
++declare_args() {
++  # Whether Blink uses BrowserEngineKit and BrowserEngineCore on iOS: for its
++  # web content, GPU, and network extensions, and in the browser for showing
++  # pages, text input, and context menus. App Store Connect rejects apps that
++  # link them without Apple's browser engine entitlements, so a build without
++  # them, which runs Blink in one process, can go to TestFlight.
++  use_browser_engine_kit = use_blink && target_platform == "iphoneos"
++}
+diff --git a/components/input/web_input_event_builders_ios.mm b/components/input/web_input_event_builders_ios.mm
+index f2fc462c9b6a7..e5a3f93ced11a 100644
+--- a/components/input/web_input_event_builders_ios.mm
++++ b/components/input/web_input_event_builders_ios.mm
+@@ -11,6 +11,7 @@
+ #include "base/notimplemented.h"
+ #include "base/notreached.h"
+ #include "build/build_config.h"
++#include "build/ios_buildflags.h"
+ #include "third_party/blink/public/common/input/web_pointer_event.h"
+ #include "third_party/blink/public/common/input/web_touch_point.h"
+ #include "ui/events/base_event_utils.h"
+@@ -19,7 +20,7 @@
+ #include "ui/events/keycodes/keyboard_code_conversion.h"
+ #include "ui/events/keycodes/keyboard_code_conversion_ios.h"
+ 
+-#if !BUILDFLAG(IS_IOS_TVOS)
++#if BUILDFLAG(USE_BROWSER_ENGINE_KIT)
+ #import <BrowserEngineKit/BrowserEngineKit.h>
+ #endif
+ 
+@@ -236,7 +237,7 @@ blink::WebKeyboardEvent WebKeyboardEventBuilder::Build(gfx::NativeEvent event) {
+   ui::KeyboardCode key_code;
+   NSString* key_characters;
+   UIKeyModifierFlags flags;
+-#if BUILDFLAG(IS_IOS_TVOS)
++#if !BUILDFLAG(USE_BROWSER_ENGINE_KIT)
+   UIPress* press = std::get<base::apple::OwnedUIPress>(event).Get();
+   CHECK(press);
+ 
+diff --git a/content/browser/BUILD.gn b/content/browser/BUILD.gn
+index 5beda3489b369..a25c906f964b7 100644
+--- a/content/browser/BUILD.gn
++++ b/content/browser/BUILD.gn
+@@ -2833,7 +2833,6 @@ source_set("browser") {
+ 
+     if (target_platform == "iphoneos") {
+       sources += [
+-        "child_process_launcher_helper_ios.mm",
+         "date_time_chooser/ios/date_time_chooser_coordinator.h",
+         "date_time_chooser/ios/date_time_chooser_coordinator.mm",
+         "date_time_chooser/ios/date_time_chooser_delegate.h",
+@@ -2845,12 +2844,20 @@ source_set("browser") {
+         "date_time_chooser/ios/date_time_chooser_util.mm",
+         "date_time_chooser/ios/date_time_chooser_view_controller.h",
+         "date_time_chooser/ios/date_time_chooser_view_controller.mm",
+-        "renderer_host/ios_extended_text_input_traits.h",
+-        "renderer_host/ios_extended_text_input_traits.mm",
+         "renderer_host/render_widget_host_view_ios_uiview.h",
+         "renderer_host/render_widget_host_view_ios_uiview.mm",
+       ]
+-      frameworks += [ "BrowserEngineKit.framework" ]
++      if (use_browser_engine_kit) {
++        sources += [
++          "child_process_launcher_helper_ios.mm",
++          "renderer_host/ios_extended_text_input_traits.h",
++          "renderer_host/ios_extended_text_input_traits.mm",
++        ]
++        frameworks += [ "BrowserEngineKit.framework" ]
++      } else {
++        # Blink in a single process, as on tvOS: it launches no processes.
++        sources += [ "child_process_launcher_helper_tvos.mm" ]
++      }
+     } else {
+       sources += [
+         "child_process_launcher_helper_tvos.mm",
+diff --git a/content/browser/renderer_host/render_widget_host_view_ios.mm b/content/browser/renderer_host/render_widget_host_view_ios.mm
+index dd68b87d3fe38..4ff57f381d95b 100644
+--- a/content/browser/renderer_host/render_widget_host_view_ios.mm
++++ b/content/browser/renderer_host/render_widget_host_view_ios.mm
+@@ -850,7 +850,7 @@ void RenderWidgetHostViewIOS::OnUpdateTextInputStateCalled(
+ void RenderWidgetHostViewIOS::OnTextSelectionChanged(
+     TextInputManager* text_input_manager,
+     RenderWidgetHostViewBase* updated_view) {
+-#if !BUILDFLAG(IS_IOS_TVOS)
++#if BUILDFLAG(USE_BROWSER_ENGINE_KIT)
+   CHECK_EQ(GetTextInputManager(), text_input_manager,
+            base::NotFatalUntil::M158);
+   const TextInputManager::TextSelection* selection =
+@@ -888,7 +888,7 @@ void RenderWidgetHostViewIOS::OnTextSelectionChanged(
+ void RenderWidgetHostViewIOS::OnSelectionBoundsChanged(
+     TextInputManager* text_input_manager,
+     RenderWidgetHostViewBase* updated_view) {
+-#if !BUILDFLAG(IS_IOS_TVOS)
++#if BUILDFLAG(USE_BROWSER_ENGINE_KIT)
+   [[ui_view_->view_ textInteraction]
+           .textSelectionDisplayInteraction setNeedsSelectionUpdate];
+ #endif
+diff --git a/content/browser/renderer_host/render_widget_host_view_ios_uiview.h b/content/browser/renderer_host/render_widget_host_view_ios_uiview.h
+index fbff0c5477861..c1df42fb08d83 100644
+--- a/content/browser/renderer_host/render_widget_host_view_ios_uiview.h
++++ b/content/browser/renderer_host/render_widget_host_view_ios_uiview.h
+@@ -5,26 +5,36 @@
+ #ifndef CONTENT_BROWSER_RENDERER_HOST_RENDER_WIDGET_HOST_VIEW_IOS_UIVIEW_H_
+ #define CONTENT_BROWSER_RENDERER_HOST_RENDER_WIDGET_HOST_VIEW_IOS_UIVIEW_H_
+ 
+-#import <BrowserEngineKit/BrowserEngineKit.h>
+ #import <UIKit/UIKit.h>
+ 
+-@class IOSExtendedTextInputTraits;
+-
+ #include "base/memory/weak_ptr.h"
++#include "build/ios_buildflags.h"
+ #include "content/browser/renderer_host/render_widget_host_impl.h"
+ #include "content/browser/renderer_host/render_widget_host_view_ios.h"
+ #include "third_party/blink/public/mojom/input/input_handler.mojom-forward.h"
+ #include "ui/accelerated_widget_mac/ca_layer_frame_sink_provider.h"
+ #include "ui/gfx/geometry/vector2d_f.h"
+ 
++#if BUILDFLAG(USE_BROWSER_ENGINE_KIT)
++#import <BrowserEngineKit/BrowserEngineKit.h>
++
++@class IOSExtendedTextInputTraits;
++#endif
++
+ inline constexpr CGFloat kInputAccessoryToolbarBottomMargin = 8;
+ 
++// Without BrowserEngineKit, the view takes text through UIKit's public
++// `UITextInput`, which covers the software keyboard.
+ @interface RenderWidgetUIView
++#if BUILDFLAG(USE_BROWSER_ENGINE_KIT)
+     : CALayerFrameSinkProvider <BETextInput, UITextInput> {
+-  base::WeakPtr<content::RenderWidgetHostViewIOS> _view;
+   IOSExtendedTextInputTraits* _extendedTextInputTraits;
+   id<BETextInputDelegate> be_text_input_delegate_;
+   BETextInteraction* text_interaction_;
++#else
++    : CALayerFrameSinkProvider <UITextInput> {
++#endif
++  base::WeakPtr<content::RenderWidgetHostViewIOS> _view;
+   BOOL _isEditable;
+   UIView* _emptyInputView;
+   UIView* _inputAccessoryContainerView;
+@@ -46,7 +56,9 @@ inline constexpr CGFloat kInputAccessoryToolbarBottomMargin = 8;
+ - (void)showKeyboard:(bool)has_text withBounds:(CGRect)bounds;
+ - (CGFloat)keyboardHeight;
+ 
++#if BUILDFLAG(USE_BROWSER_ENGINE_KIT)
+ - (BETextInteraction*)textInteraction;
++#endif
+ - (void)updateView:(UIScrollView*)view;
+ - (void)removeView;
+ @end
+diff --git a/content/browser/renderer_host/render_widget_host_view_ios_uiview.mm b/content/browser/renderer_host/render_widget_host_view_ios_uiview.mm
+index 122735282a3cf..53f77b62ff1e5 100644
+--- a/content/browser/renderer_host/render_widget_host_view_ios_uiview.mm
++++ b/content/browser/renderer_host/render_widget_host_view_ios_uiview.mm
+@@ -9,12 +9,15 @@
+ #include "components/input/native_web_keyboard_event.h"
+ #include "components/input/web_input_event_builders_ios.h"
+ #include "components/strings/grit/components_strings.h"
+-#include "content/browser/renderer_host/ios_extended_text_input_traits.h"
+ #include "ui/accessibility/platform/browser_accessibility_manager.h"
+ #include "ui/base/device_form_factor.h"
+ #include "ui/base/ime/text_input_flags.h"
+ #include "ui/base/l10n/l10n_util_mac.h"
+ 
++#if BUILDFLAG(USE_BROWSER_ENGINE_KIT)
++#include "content/browser/renderer_host/ios_extended_text_input_traits.h"
++#endif
++
+ static void* kObservingContext = &kObservingContext;
+ 
+ namespace {
+@@ -128,9 +131,11 @@ NSString* const kDoneAccessoryImageName = @"checkmark";
+   self = [self init];
+   if (self) {
+     _view = view;
++#if BUILDFLAG(USE_BROWSER_ENGINE_KIT)
+     _extendedTextInputTraits = [[IOSExtendedTextInputTraits alloc] init];
+     text_interaction_ = [[BETextInteraction alloc] init];
+     [self addInteraction:text_interaction_];
++#endif
+     self.multipleTouchEnabled = YES;
+     self.autoresizingMask =
+         UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+@@ -392,9 +397,11 @@ NSString* const kDoneAccessoryImageName = @"checkmark";
+   _view->OnKeyboardVisibilityChanged();
+ }
+ 
++#if BUILDFLAG(USE_BROWSER_ENGINE_KIT)
+ - (BETextInteraction*)textInteraction {
+   return text_interaction_;
+ }
++#endif  // BUILDFLAG(USE_BROWSER_ENGINE_KIT)
+ 
+ - (void)updateView:(UIScrollView*)view {
+   [view addSubview:self];
+@@ -490,9 +497,11 @@ NSString* const kDoneAccessoryImageName = @"checkmark";
+   return self;
+ }
+ 
++#if BUILDFLAG(USE_BROWSER_ENGINE_KIT)
+ - (id<BETextInputDelegate>)asyncInputDelegate {
+   return be_text_input_delegate_;
+ }
++#endif  // BUILDFLAG(USE_BROWSER_ENGINE_KIT)
+ 
+ - (id<UITextInputDelegate>)inputDelegate {
+   return nil;
+@@ -501,9 +510,11 @@ NSString* const kDoneAccessoryImageName = @"checkmark";
+ - (void)setInputDelegate:(id<UITextInputDelegate>)inputDelegate {
+ }
+ 
++#if BUILDFLAG(USE_BROWSER_ENGINE_KIT)
+ - (void)setAsyncInputDelegate:(id<BETextInputDelegate>)delegate {
+   be_text_input_delegate_ = delegate;
+ }
++#endif  // BUILDFLAG(USE_BROWSER_ENGINE_KIT)
+ 
+ - (UIView*)textInputView {
+   return self;
+@@ -549,9 +560,11 @@ NSString* const kDoneAccessoryImageName = @"checkmark";
+   return CGRectMake(rect->x(), rect->y(), rect->width(), rect->height());
+ }
+ 
++#if BUILDFLAG(USE_BROWSER_ENGINE_KIT)
+ - (id<BEExtendedTextInputTraits>)extendedTextInputTraits {
+   return _extendedTextInputTraits;
+ }
++#endif  // BUILDFLAG(USE_BROWSER_ENGINE_KIT)
+ 
+ - (void)handleEditCommands:(const std::vector<std::string>&)commands {
+   CHECK(_view);
+@@ -732,6 +745,7 @@ NSString* const kDoneAccessoryImageName = @"checkmark";
+   return YES;
+ }
+ 
++#if BUILDFLAG(USE_BROWSER_ENGINE_KIT)
+ - (void)handleKeyEntry:(BEKeyEntry*)entry
+     withCompletionHandler:
+         (void (^)(BEKeyEntry* theEvent, BOOL wasHandled))completionHandler {
+@@ -769,10 +783,13 @@ NSString* const kDoneAccessoryImageName = @"checkmark";
+   }
+   completionHandler(entry, YES);
+ }
++#endif  // BUILDFLAG(USE_BROWSER_ENGINE_KIT)
+ 
++#if BUILDFLAG(USE_BROWSER_ENGINE_KIT)
+ - (void)shiftKeyStateChangedFromState:(BEKeyModifierFlags)oldState
+                               toState:(BEKeyModifierFlags)newState {
+ }
++#endif  // BUILDFLAG(USE_BROWSER_ENGINE_KIT)
+ 
+ - (std::vector<std::string>)
+     deleteSelectionCommands:(UITextStorageDirection)direction
+@@ -838,6 +855,7 @@ NSString* const kDoneAccessoryImageName = @"checkmark";
+   return YES;
+ }
+ 
++#if BUILDFLAG(USE_BROWSER_ENGINE_KIT)
+ - (void)replaceText:(NSString*)originalText
+              withText:(NSString*)replacementText
+               options:(BETextReplacementOptions)options
+@@ -851,11 +869,14 @@ NSString* const kDoneAccessoryImageName = @"checkmark";
+   // TODO: bug 388320178 - still don't know what to do with this.
+   completionHandler(@[]);
+ }
++#endif  // BUILDFLAG(USE_BROWSER_ENGINE_KIT)
+ 
++#if BUILDFLAG(USE_BROWSER_ENGINE_KIT)
+ - (void)requestTextContextForAutocorrectionWithCompletionHandler:
+     (void (^)(BETextDocumentContext* context))completionHandler {
+   completionHandler(nil);
+ }
++#endif  // BUILDFLAG(USE_BROWSER_ENGINE_KIT)
+ 
+ - (void)requestTextRectsForString:(NSString*)input
+             withCompletionHandler:
+@@ -916,6 +937,7 @@ NSString* const kDoneAccessoryImageName = @"checkmark";
+                    withText:(NSString*)replacementText {
+ }
+ 
++#if BUILDFLAG(USE_BROWSER_ENGINE_KIT)
+ - (void)updateCurrentSelectionTo:(CGPoint)point
+                      fromGesture:(BEGestureType)gestureType
+                          inState:(UIGestureRecognizerState)state {
+@@ -925,14 +947,18 @@ NSString* const kDoneAccessoryImageName = @"checkmark";
+   _view->host()->delegate()->MoveRangeSelectionExtent(
+       gfx::Point(point.x, point.y));
+ }
++#endif  // BUILDFLAG(USE_BROWSER_ENGINE_KIT)
+ 
++#if BUILDFLAG(USE_BROWSER_ENGINE_KIT)
+ - (void)setSelectionFromPoint:(CGPoint)from
+                       toPoint:(CGPoint)to
+                       gesture:(BEGestureType)gesture
+                         state:(UIGestureRecognizerState)state
+     NS_SWIFT_NAME(setSelection(from:to:gesture:state:)) {
+ }
++#endif  // BUILDFLAG(USE_BROWSER_ENGINE_KIT)
+ 
++#if BUILDFLAG(USE_BROWSER_ENGINE_KIT)
+ - (void)adjustSelectionBoundaryToPoint:(CGPoint)point
+                             touchPhase:(BESelectionTouchPhase)touch
+                            baseIsStart:(BOOL)boundaryIsStart
+@@ -984,12 +1010,15 @@ NSString* const kDoneAccessoryImageName = @"checkmark";
+                                            touchPhase:touch
+                                                 flags:flags];
+ }
++#endif  // BUILDFLAG(USE_BROWSER_ENGINE_KIT)
+ 
++#if BUILDFLAG(USE_BROWSER_ENGINE_KIT)
+ - (BOOL)textInteractionGesture:(BEGestureType)gestureType
+             shouldBeginAtPoint:(CGPoint)point {
+   // Check if point is really selectable here.
+   return NO;
+ }
++#endif  // BUILDFLAG(USE_BROWSER_ENGINE_KIT)
+ 
+ - (void)selectWordForReplacement {
+ }
+@@ -1048,15 +1077,19 @@ NSString* const kDoneAccessoryImageName = @"checkmark";
+   completionHandler();
+ }
+ 
++#if BUILDFLAG(USE_BROWSER_ENGINE_KIT)
+ - (void)selectPositionAtPoint:(CGPoint)point
+            withContextRequest:(BETextDocumentRequest*)request
+             completionHandler:
+                 (void (^)(BETextDocumentContext*))completionHandler {
+ }
++#endif  // BUILDFLAG(USE_BROWSER_ENGINE_KIT)
+ 
++#if BUILDFLAG(USE_BROWSER_ENGINE_KIT)
+ - (void)adjustSelectionByRange:(BEDirectionalTextRange)range
+              completionHandler:(void (^)(void))completionHandler {
+ }
++#endif  // BUILDFLAG(USE_BROWSER_ENGINE_KIT)
+ 
+ - (void)moveByOffset:(NSInteger)offset {
+ }
+@@ -1085,11 +1118,13 @@ NSString* const kDoneAccessoryImageName = @"checkmark";
+   return YES;
+ }
+ 
++#if BUILDFLAG(USE_BROWSER_ENGINE_KIT)
+ - (void)requestDocumentContext:(BETextDocumentRequest*)request
+              completionHandler:
+                  (void (^)(BETextDocumentContext*))completionHandler {
+   completionHandler(nil);
+ }
++#endif  // BUILDFLAG(USE_BROWSER_ENGINE_KIT)
+ 
+ - (void)willInsertFinalDictationResult {
+ }
+@@ -1101,17 +1136,23 @@ NSString* const kDoneAccessoryImageName = @"checkmark";
+ - (void)didInsertFinalDictationResult {
+ }
+ 
++#if BUILDFLAG(USE_BROWSER_ENGINE_KIT)
+ - (nullable NSArray<BETextAlternatives*>*)alternativesForSelectedText {
+   return nil;
+ }
++#endif  // BUILDFLAG(USE_BROWSER_ENGINE_KIT)
+ 
++#if BUILDFLAG(USE_BROWSER_ENGINE_KIT)
+ - (void)addTextAlternatives:(BETextAlternatives*)alternatives {
+ }
++#endif  // BUILDFLAG(USE_BROWSER_ENGINE_KIT)
+ 
++#if BUILDFLAG(USE_BROWSER_ENGINE_KIT)
+ - (void)insertTextAlternatives:(BETextAlternatives*)alternatives {
+   auto text = alternatives.primaryString;
+   [self insertText:text];
+ }
++#endif  // BUILDFLAG(USE_BROWSER_ENGINE_KIT)
+ 
+ - (void)insertTextPlaceholderWithSize:(CGSize)size
+                     completionHandler:
+@@ -1123,8 +1164,10 @@ NSString* const kDoneAccessoryImageName = @"checkmark";
+             completionHandler:(void (^)(void))completionHandler {
+ }
+ 
++#if BUILDFLAG(USE_BROWSER_ENGINE_KIT)
+ - (void)insertTextSuggestion:(BETextSuggestion*)textSuggestion {
+ }
++#endif  // BUILDFLAG(USE_BROWSER_ENGINE_KIT)
+ 
+ - (void)autoscrollToPoint:(CGPoint)point {
+   _view->StartAutoscrollForSelectionToPoint(gfx::PointF(point.x, point.y));
+@@ -1389,7 +1432,9 @@ NSString* const kDoneAccessoryImageName = @"checkmark";
+ 
+ - (void)onUpdateTextInputState:(const ui::mojom::TextInputState&)state
+                     withBounds:(CGRect)bounds {
++#if BUILDFLAG(USE_BROWSER_ENGINE_KIT)
+   [_extendedTextInputTraits updateFromTextInputState:state];
++#endif
+   _previousAccessoryButton.enabled =
+       (state.flags & ui::TEXT_INPUT_FLAG_HAVE_PREVIOUS_FOCUSABLE_ELEMENT) != 0;
+   _nextAccessoryButton.enabled =
+diff --git a/content/gpu/BUILD.gn b/content/gpu/BUILD.gn
+index f5004b70f3b4d..b6986d5c05b59 100644
+--- a/content/gpu/BUILD.gn
++++ b/content/gpu/BUILD.gn
+@@ -99,7 +99,10 @@ target(link_target_type, "gpu_sources") {
+ 
+   if (is_ios) {
+     # Hosts the GPU's layers in the browser's view when it runs in-process.
+-    deps += [ "//ui/accelerated_widget_mac" ]
++    deps += [
++      "//build:ios_buildflags",
++      "//ui/accelerated_widget_mac",
++    ]
+   }
+ 
+   if (is_android) {
+diff --git a/content/gpu/in_process_gpu_thread.cc b/content/gpu/in_process_gpu_thread.cc
+index 22c8f740a0197..474c276827b4b 100644
+--- a/content/gpu/in_process_gpu_thread.cc
++++ b/content/gpu/in_process_gpu_thread.cc
+@@ -26,7 +26,9 @@
+ #include "base/android/jni_android.h"
+ #endif
+ 
+-#if BUILDFLAG(IS_IOS) && !BUILDFLAG(IS_IOS_TVOS)
++#include "build/ios_buildflags.h"
++
++#if BUILDFLAG(USE_BROWSER_ENGINE_KIT)
+ #include <dispatch/dispatch.h>
+ 
+ #include <memory>
+@@ -42,7 +44,7 @@ BASE_FEATURE(kInProcessGpuUseIOThread, base::FEATURE_DISABLED_BY_DEFAULT);
+ 
+ }  // namespace
+ 
+-#if BUILDFLAG(IS_IOS) && !BUILDFLAG(IS_IOS_TVOS)
++#if BUILDFLAG(USE_BROWSER_ENGINE_KIT)
+ class InProcessGpuThread::BELayerHierarchyTransportImpl
+     : public gpu::BELayerHierarchyTransport {
+  public:
+@@ -63,15 +65,13 @@ class InProcessGpuThread::BELayerHierarchyTransportImpl
+       xpc_object_t representation;
+     };
+     xpc_retain(ipc_representation);
+-    dispatch_async_f(dispatch_get_main_queue(),
+-                     new Layers{surface_handle, ipc_representation},
+-                     [](void* context) {
+-                       std::unique_ptr<Layers> layers(
+-                           static_cast<Layers*>(context));
+-                       UIHostBELayerHierarchy(layers->view_handle,
+-                                              layers->representation);
+-                       xpc_release(layers->representation);
+-                     });
++    dispatch_async_f(
++        dispatch_get_main_queue(),
++        new Layers{surface_handle, ipc_representation}, [](void* context) {
++          std::unique_ptr<Layers> layers(static_cast<Layers*>(context));
++          UIHostBELayerHierarchy(layers->view_handle, layers->representation);
++          xpc_release(layers->representation);
++        });
+   }
+ };
+ #endif
+@@ -107,7 +107,7 @@ void InProcessGpuThread::Init() {
+   io_thread_type = base::ThreadType::kPresentation;
+ #endif
+ 
+-#if BUILDFLAG(IS_IOS) && !BUILDFLAG(IS_IOS_TVOS)
++#if BUILDFLAG(USE_BROWSER_ENGINE_KIT)
+   be_layer_transport_ =
+       std::make_unique<InProcessGpuThread::BELayerHierarchyTransportImpl>();
+ #endif
+diff --git a/content/gpu/in_process_gpu_thread.h b/content/gpu/in_process_gpu_thread.h
+index a97445dea4c23..14bcfda24fe47 100644
+--- a/content/gpu/in_process_gpu_thread.h
++++ b/content/gpu/in_process_gpu_thread.h
+@@ -8,6 +8,7 @@
+ #include "base/memory/raw_ptr.h"
+ #include "base/threading/thread.h"
+ #include "build/build_config.h"
++#include "build/ios_buildflags.h"
+ #include "content/common/content_export.h"
+ #include "content/common/in_process_child_thread_params.h"
+ #include "gpu/config/gpu_preferences.h"
+@@ -33,7 +34,7 @@ class InProcessGpuThread : public base::Thread {
+   void CleanUp() override;
+ 
+  private:
+-#if BUILDFLAG(IS_IOS) && !BUILDFLAG(IS_IOS_TVOS)
++#if BUILDFLAG(USE_BROWSER_ENGINE_KIT)
+   class BELayerHierarchyTransportImpl;
+ #endif
+ 
+@@ -42,7 +43,7 @@ class InProcessGpuThread : public base::Thread {
+   // Deleted in CleanUp() on the gpu thread, so don't use smart pointers.
+   std::unique_ptr<ChildProcess> gpu_process_;
+   gpu::GpuPreferences gpu_preferences_;
+-#if BUILDFLAG(IS_IOS) && !BUILDFLAG(IS_IOS_TVOS)
++#if BUILDFLAG(USE_BROWSER_ENGINE_KIT)
+   std::unique_ptr<BELayerHierarchyTransportImpl> be_layer_transport_;
+ #endif
+ };
+diff --git a/gpu/ipc/service/BUILD.gn b/gpu/ipc/service/BUILD.gn
+index 86a6d2345caae..8c4eb611e0958 100644
+--- a/gpu/ipc/service/BUILD.gn
++++ b/gpu/ipc/service/BUILD.gn
+@@ -121,7 +121,10 @@ component("service") {
+       "image_transport_surface_overlay_mac.h",
+       "image_transport_surface_overlay_mac.mm",
+     ]
+-    deps += [ "//ui/accelerated_widget_mac" ]
++    deps += [
++      "//build:ios_buildflags",
++      "//ui/accelerated_widget_mac",
++    ]
+     if (is_mac) {
+       sources += [ "image_transport_surface_mac.mm" ]
+       deps += [
+diff --git a/gpu/ipc/service/image_transport_surface_overlay_mac.h b/gpu/ipc/service/image_transport_surface_overlay_mac.h
+index 6ea6c1130663f..ae38a59c0597c 100644
+--- a/gpu/ipc/service/image_transport_surface_overlay_mac.h
++++ b/gpu/ipc/service/image_transport_surface_overlay_mac.h
+@@ -23,7 +23,9 @@
+ #include "ui/display/types/display_constants.h"
+ #endif
+ 
+-#if BUILDFLAG(IS_IOS) && !BUILDFLAG(IS_IOS_TVOS)
++#include "build/ios_buildflags.h"
++
++#if BUILDFLAG(USE_BROWSER_ENGINE_KIT)
+ #include <BrowserEngineKit/BrowserEngineKit.h>
+ #endif
+ 
+@@ -113,7 +115,7 @@ class ImageTransportSurfaceOverlayMacEGL : public gl::Presenter {
+   base::TimeDelta frame_interval_;
+ #endif
+ 
+-#if BUILDFLAG(IS_IOS) && !BUILDFLAG(IS_IOS_TVOS)
++#if BUILDFLAG(USE_BROWSER_ENGINE_KIT)
+   BELayerHierarchy* __strong layer_hierarchy_;
+ #endif
+ 
+diff --git a/gpu/ipc/service/image_transport_surface_overlay_mac.mm b/gpu/ipc/service/image_transport_surface_overlay_mac.mm
+index c02ab8e9b6d2e..a39a8052d11f4 100644
+--- a/gpu/ipc/service/image_transport_surface_overlay_mac.mm
++++ b/gpu/ipc/service/image_transport_surface_overlay_mac.mm
+@@ -31,8 +31,12 @@
+ #include "ui/gfx/overlay_plane_data.h"
+ #include "ui/gl/ca_renderer_layer_params.h"
+ 
+-#if BUILDFLAG(IS_IOS) && !BUILDFLAG(IS_IOS_TVOS)
++#if BUILDFLAG(USE_BROWSER_ENGINE_KIT)
+ #include "gpu/ipc/common/ios/be_layer_hierarchy_transport.h"
++#elif BUILDFLAG(IS_IOS) && !BUILDFLAG(IS_IOS_TVOS)
++#import <UIKit/UIKit.h>
++
++#include "ui/accelerated_widget_mac/ca_layer_frame_sink_provider.h"
+ #endif
+ 
+ #if BUILDFLAG(SKIA_USE_DAWN)
+@@ -125,7 +129,7 @@ ImageTransportSurfaceOverlayMacEGL::ImageTransportSurfaceOverlayMacEGL(
+       !av_disabled_at_command_line, std::move(buffer_presented_callback),
+       std::move(gl_make_current_callback), GetMTLDevice(context_state));
+ 
+-#if BUILDFLAG(IS_IOS) && !BUILDFLAG(IS_IOS_TVOS)
++#if BUILDFLAG(USE_BROWSER_ENGINE_KIT)
+   // The BELayerHierarchy needs to be created on a thread that supports
+   // libdispatch, so we proxy over to the main dispatch queue to do that.
+   CALayer* root_ca_layer = ca_layer_tree_coordinator_->root_ca_layer();
+@@ -142,6 +146,14 @@ ImageTransportSurfaceOverlayMacEGL::ImageTransportSurfaceOverlayMacEGL(
+   CHECK(transport);
+   transport->ForwardBELayerHierarchyToBrowser(surface_handle,
+                                               ipc_representation);
++#elif BUILDFLAG(IS_IOS) && !BUILDFLAG(IS_IOS_TVOS)
++  // Without BrowserEngineKit, the GPU runs in the browser's own process, and
++  // its root layer goes straight into the browser's view.
++  CALayer* root_ca_layer = ca_layer_tree_coordinator_->root_ca_layer();
++  dispatch_async(dispatch_get_main_queue(), ^{
++    [[CALayerFrameSinkProvider lookupByHandle:surface_handle]
++        hostLayer:root_ca_layer];
++  });
+ #endif
+ }
+ 
+@@ -163,7 +175,7 @@ ImageTransportSurfaceOverlayMacEGL::ImageTransportSurfaceOverlayMacEGL(
+ ImageTransportSurfaceOverlayMacEGL::~ImageTransportSurfaceOverlayMacEGL() {
+   ca_layer_tree_coordinator_.reset();
+ 
+-#if BUILDFLAG(IS_IOS) && !BUILDFLAG(IS_IOS_TVOS)
++#if BUILDFLAG(USE_BROWSER_ENGINE_KIT)
+   // Capture and retain the BELayerHierarchy in a local __block var before
+   // dropping the member var ref. Do this before dispatch_async() to avoid a
+   // dealloc race between the block and the member var releasing the last ref.
+diff --git a/ui/accelerated_widget_mac/BUILD.gn b/ui/accelerated_widget_mac/BUILD.gn
+index 769f4f355db31..25742ba07a398 100644
+--- a/ui/accelerated_widget_mac/BUILD.gn
++++ b/ui/accelerated_widget_mac/BUILD.gn
+@@ -38,7 +38,7 @@ component("accelerated_widget_mac") {
+       "ca_layer_frame_sink_provider.mm",
+     ]
+ 
+-    if (target_platform == "iphoneos") {
++    if (use_browser_engine_kit) {
+       sources += [ "be_layer_hierarchy_host.h" ]
+       frameworks += [ "BrowserEngineKit.framework" ]
+     }
+diff --git a/ui/accelerated_widget_mac/ca_layer_frame_sink_provider.h b/ui/accelerated_widget_mac/ca_layer_frame_sink_provider.h
+index 27153aecc39db..a4e2d5f3b1b0a 100644
+--- a/ui/accelerated_widget_mac/ca_layer_frame_sink_provider.h
++++ b/ui/accelerated_widget_mac/ca_layer_frame_sink_provider.h
+@@ -8,17 +8,18 @@
+ #include <UIKit/UIKit.h>
+ 
+ #include "build/build_config.h"
++#include "build/ios_buildflags.h"
+ #include "ui/gfx/native_ui_types.h"
+ 
+-#if !BUILDFLAG(IS_IOS_TVOS)
++#if BUILDFLAG(USE_BROWSER_ENGINE_KIT)
+ #include <BrowserEngineKit/BrowserEngineKit.h>
+-#endif  // !BUILDFLAG(IS_IOS_TVOS)
++#endif  // BUILDFLAG(USE_BROWSER_ENGINE_KIT)
+ 
+ namespace ui {
+ class CALayerFrameSink;
+ }
+ 
+-#if !BUILDFLAG(IS_IOS_TVOS)
++#if BUILDFLAG(USE_BROWSER_ENGINE_KIT)
+ @interface CALayerFrameSinkProvider : BELayerHierarchyHostingView
+ #else
+ @interface CALayerFrameSinkProvider : UIView
+@@ -28,6 +29,11 @@ class CALayerFrameSink;
+ - (ui::CALayerFrameSink*)frameSink;
+ - (gfx::AcceleratedWidget)viewHandle;
+ + (CALayerFrameSinkProvider*)lookupByHandle:(uint64_t)viewHandle;
++#if !BUILDFLAG(IS_IOS_TVOS) && !BUILDFLAG(USE_BROWSER_ENGINE_KIT)
++// Shows `layer`, the root layer of the GPU's frames, filling this view. For
++// Blink in a single process, where the GPU's layers are in this process.
++- (void)hostLayer:(CALayer*)layer;
++#endif
+ @end
+ 
+ #endif  // UI_ACCELERATED_WIDGET_MAC_CA_LAYER_FRAME_SINK_PROVIDER_H_
+diff --git a/ui/accelerated_widget_mac/ca_layer_frame_sink_provider.mm b/ui/accelerated_widget_mac/ca_layer_frame_sink_provider.mm
+index fc2f2cd673f9c..5edef9c458b41 100644
+--- a/ui/accelerated_widget_mac/ca_layer_frame_sink_provider.mm
++++ b/ui/accelerated_widget_mac/ca_layer_frame_sink_provider.mm
+@@ -6,7 +6,7 @@
+ 
+ #include <map>
+ 
+-#if !BUILDFLAG(IS_IOS_TVOS)
++#if BUILDFLAG(USE_BROWSER_ENGINE_KIT)
+ #include "ui/accelerated_widget_mac/be_layer_hierarchy_host.h"
+ #endif
+ 
+@@ -22,6 +22,9 @@ WidgetToSinkProviderMap() {
+ 
+ @implementation CALayerFrameSinkProvider {
+   uint64_t _view_handle;
++#if !BUILDFLAG(IS_IOS_TVOS) && !BUILDFLAG(USE_BROWSER_ENGINE_KIT)
++  CALayer* _hostedLayer;
++#endif
+ }
+ 
+ - (ui::CALayerFrameSink*)frameSink {
+@@ -53,9 +56,23 @@ WidgetToSinkProviderMap() {
+   }
+   return found->second;
+ }
++
++#if !BUILDFLAG(IS_IOS_TVOS) && !BUILDFLAG(USE_BROWSER_ENGINE_KIT)
++- (void)hostLayer:(CALayer*)layer {
++  [_hostedLayer removeFromSuperlayer];
++  _hostedLayer = layer;
++  _hostedLayer.frame = self.layer.bounds;
++  [self.layer addSublayer:_hostedLayer];
++}
++
++- (void)layoutSubviews {
++  [super layoutSubviews];
++  _hostedLayer.frame = self.layer.bounds;
++}
++#endif
+ @end
+ 
+-#if !BUILDFLAG(IS_IOS_TVOS)
++#if BUILDFLAG(USE_BROWSER_ENGINE_KIT)
+ void UIHostBELayerHierarchy(uint64_t view_handle,
+                             xpc_object_t xpc_representation) {
+   NSError* error = nil;
+@@ -68,4 +85,4 @@ void UIHostBELayerHierarchy(uint64_t view_handle,
+     sink.handle = handle;
+   }
+ }
+-#endif  // !BUILDFLAG(IS_IOS_TVOS)
++#endif  // BUILDFLAG(USE_BROWSER_ENGINE_KIT)
+diff --git a/ui/base/cocoa/remote_layer_api.mm b/ui/base/cocoa/remote_layer_api.mm
+index 93e90c4eba9bc..de81c9a26ac33 100644
+--- a/ui/base/cocoa/remote_layer_api.mm
++++ b/ui/base/cocoa/remote_layer_api.mm
+@@ -4,19 +4,31 @@
+ 
+ #include "ui/base/cocoa/remote_layer_api.h"
+ 
+-#include "base/feature_list.h"
+-
+ #include <objc/runtime.h>
+ 
++#include "base/feature_list.h"
++#include "build/build_config.h"
++#include "build/ios_buildflags.h"
++
+ namespace ui {
+ 
++#if !BUILDFLAG(IS_IOS) || BUILDFLAG(IS_IOS_TVOS) || \
++    BUILDFLAG(USE_BROWSER_ENGINE_KIT)
+ namespace {
+ // Control use of cross-process CALayers to display content directly from the
+ // GPU process on Mac.
+ BASE_FEATURE(kRemoteCoreAnimationAPI, base::FEATURE_ENABLED_BY_DEFAULT);
+ }  // namespace
++#endif
+ 
+ bool RemoteLayerAPISupported() {
++#if BUILDFLAG(IS_IOS) && !BUILDFLAG(IS_IOS_TVOS) && \
++    !BUILDFLAG(USE_BROWSER_ENGINE_KIT)
++  // Blink in a single process puts the GPU's layers straight into the page's
++  // view, so there is nothing to check, and it must not even name Core
++  // Animation's private remote layer API, which App Store Connect rejects.
++  return true;
++#else
+   if (!base::FeatureList::IsEnabled(kRemoteCoreAnimationAPI))
+     return false;
+ 
+@@ -53,6 +65,7 @@ bool RemoteLayerAPISupported() {
+ 
+   // If everything is there, we should be able to use the API.
+   return true;
++#endif
+ }
+ 
+ }  // namespace
+diff --git a/ui/events/keycodes/keyboard_code_conversion_ios.h b/ui/events/keycodes/keyboard_code_conversion_ios.h
+index 718c8e8cb6b40..bffa6d745ad97 100644
+--- a/ui/events/keycodes/keyboard_code_conversion_ios.h
++++ b/ui/events/keycodes/keyboard_code_conversion_ios.h
+@@ -5,11 +5,13 @@
+ #ifndef UI_EVENTS_KEYCODES_KEYBOARD_CODE_CONVERSION_IOS_H_
+ #define UI_EVENTS_KEYCODES_KEYBOARD_CODE_CONVERSION_IOS_H_
+ 
++#include "build/build_config.h"
++#include "build/ios_buildflags.h"
+ #include "ui/events/events_base_export.h"
+ #include "ui/events/keycodes/dom/dom_key.h"
+ #include "ui/events/keycodes/keyboard_codes_posix.h"
+ 
+-#if BUILDFLAG(IS_IOS_TVOS)
++#if !BUILDFLAG(USE_BROWSER_ENGINE_KIT)
+ #import <UIKit/UIKit.h>
+ #else
+ @class BEKeyEntry;
+@@ -19,7 +21,7 @@ namespace ui {
+ 
+ enum class DomCode : uint32_t;
+ 
+-#if BUILDFLAG(IS_IOS_TVOS)
++#if !BUILDFLAG(USE_BROWSER_ENGINE_KIT)
+ 
+ EVENTS_BASE_EXPORT KeyboardCode
+ KeyboardCodeFromUIKeyCode(UIKeyboardHIDUsage key_code);
+diff --git a/ui/events/keycodes/keyboard_code_conversion_ios.mm b/ui/events/keycodes/keyboard_code_conversion_ios.mm
+index 97c8442a853bc..8b94ffd62179c 100644
+--- a/ui/events/keycodes/keyboard_code_conversion_ios.mm
++++ b/ui/events/keycodes/keyboard_code_conversion_ios.mm
+@@ -19,10 +19,11 @@
+ #include "base/strings/utf_string_conversion_utils.h"
+ #include "base/third_party/icu/icu_utf.h"
+ #include "build/build_config.h"
++#include "build/ios_buildflags.h"
+ #include "ui/events/keycodes/dom/keycode_converter.h"
+ #include "ui/events/keycodes/keyboard_code_conversion.h"
+ 
+-#if !BUILDFLAG(IS_IOS_TVOS)
++#if BUILDFLAG(USE_BROWSER_ENGINE_KIT)
+ #import <BrowserEngineKit/BrowserEngineKit.h>
+ #endif
+ 
+@@ -213,7 +214,7 @@ char32_t ReadLastUnicodeCharacter(NSString* characters) {
+ 
+ }  // namespace
+ 
+-#if BUILDFLAG(IS_IOS_TVOS)
++#if !BUILDFLAG(USE_BROWSER_ENGINE_KIT)
+ KeyboardCode KeyboardCodeFromUIKeyCode(UIKeyboardHIDUsage key_code) {
+   // Refer to:
+   // https://developer.apple.com/documentation/uikit/uikeyboardhidusage?language=objc
+@@ -318,6 +319,6 @@ DomKey DomKeyFromBEKeyEntry(BEKeyEntry* entry) {
+   // Map non-character keys based on the physical key identifier.
+   return DomKeyFromKeyCode(entry.key.keyCode);
+ }
+-#endif  // BUILDFLAG(IS_IOS_TVOS)
++#endif  // !BUILDFLAG(USE_BROWSER_ENGINE_KIT)
+ 
+ }  // namespace ui
+diff --git a/ui/gfx/native_ui_types.h b/ui/gfx/native_ui_types.h
+index 8c3e860d16902..3a5d9fa660bdc 100644
+--- a/ui/gfx/native_ui_types.h
++++ b/ui/gfx/native_ui_types.h
+@@ -12,6 +12,7 @@
+ #include "base/memory/raw_ptr_exclusion.h"
+ #include "build/blink_buildflags.h"
+ #include "build/build_config.h"
++#include "build/ios_buildflags.h"
+ 
+ #if BUILDFLAG(IS_ANDROID)
+ #include "base/android/scoped_java_ref.h"
+@@ -128,13 +129,13 @@ using NativeCursor = void*;
+ using NativeView = base::apple::WeakUIView;
+ using NativeWindow = base::apple::WeakUIWindow;
+ #if BUILDFLAG(USE_BLINK)
+-#if BUILDFLAG(IS_IOS_TVOS)
++#if !BUILDFLAG(USE_BROWSER_ENGINE_KIT)
+ using NativeEvent =
+     std::variant<base::apple::OwnedUIEvent, base::apple::OwnedUIPress>;
+ #else
+ using NativeEvent =
+     std::variant<base::apple::OwnedUIEvent, base::apple::OwnedBEKeyEntry>;
+-#endif  // BUILDFLAG(IS_IOS_TVOS)
++#endif  // !BUILDFLAG(USE_BROWSER_ENGINE_KIT)
+ #else
+ using NativeEvent = base::apple::OwnedUIEvent;
+ #endif  // BUILDFLAG(USE_BLINK)

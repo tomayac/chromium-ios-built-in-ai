@@ -11,11 +11,15 @@ from there:
    `SIGNING_P12` secret, and the App Store Connect API key and
    `testflight.json` from secrets,
 2. signs the app ad hoc with the entitlements of a sideload build,
-3. releases it on TestFlight and submits it for App Store review
-   (`testflight.py --release --app-store`),
-4. packages it for AltStore Classic, publishes the GitHub release with the
-   .ipa in place of the unsigned app, and
-5. commits and pushes the AltStore source and `released.json`.
+3. packages it for AltStore Classic, and attaches the .ipa to the release,
+4. releases it on TestFlight and submits it for App Store review
+   (`testflight.py --release --app-store`), and
+5. publishes the GitHub release, and commits and pushes the AltStore source
+   and `released.json`.
+
+It does this for each app the release has an unsigned build of: Chromium on
+WebKit (`Chromium-unsigned.zip`), and the build with Blink
+(`Chromium-blink-unsigned.zip`), whose texts `testflight-blink.json` sets.
 
 Usage (in the release workflow):
   ci_release.py --chrome 157.0.8103.37 --tag v157.8103.37 [--from altstore]
@@ -41,8 +45,21 @@ REPO = os.path.dirname(TOOLS)
 # App Store Connect: the API key's IDs and the TestFlight app.
 ASC_KEY_ID = 'B78MTCSY2V'
 ASC_ISSUER_ID = '69a6de6f-b54e-47e3-e053-5b8c7c11a4d1'
-TESTFLIGHT_BUNDLE_ID = 'com.tomayac.chromium.built-in-ai-browser.ios.dev'
-UNSIGNED_ASSET = 'Chromium-unsigned.zip'
+# The apps `catch_up.py` builds, by the unsigned asset it attaches for each.
+VARIANTS = {
+    'webkit': {
+        'asset': 'Chromium-unsigned.zip',
+        'bundle_id': 'com.tomayac.chromium.built-in-ai-browser.ios.dev',
+        'ipa_prefix': 'BuiltInAIBrowser',
+        'config': None,
+    },
+    'blink': {
+        'asset': 'Chromium-blink-unsigned.zip',
+        'bundle_id': 'com.tomayac.chromium.blink.ios.dev',
+        'ipa_prefix': 'BuiltInAIBrowserBlink',
+        'config': 'testflight-blink.json',
+    },
+}
 
 
 def run(*cmd, cwd=None):
@@ -76,10 +93,16 @@ def secrets():
     sys.exit('SIGNING_P12 has no valid Apple Distribution identity.')
 
 
-def unpack(tag, work):
-  run('gh', 'release', 'download', tag, '--pattern', UNSIGNED_ASSET,
+def assets(tag):
+  out = subprocess.run(['gh', 'release', 'view', tag, '--json', 'assets'],
+                       cwd=REPO, check=True, capture_output=True, text=True)
+  return {asset['name'] for asset in json.loads(out.stdout)['assets']}
+
+
+def unpack(tag, asset, work):
+  run('gh', 'release', 'download', tag, '--pattern', asset,
       '--dir', work, cwd=REPO)
-  run('ditto', '-x', '-k', os.path.join(work, UNSIGNED_ASSET), work)
+  run('ditto', '-x', '-k', os.path.join(work, asset), work)
   return os.path.join(work, 'Chromium.app'), os.path.join(work, 'release.entitlements')
 
 
@@ -101,23 +124,37 @@ def sign_ad_hoc(app, entitlements):
   run('codesign', '--verify', '--deep', '--strict', app)
 
 
-def release(app, chrome, tag, work, start):
-  if start == 'testflight':
-    run(os.path.join(TOOLS, 'testflight.py'), '--key-id', ASC_KEY_ID,
-        '--issuer-id', ASC_ISSUER_ID, '--app', app,
-        '--bundle-id', TESTFLIGHT_BUNDLE_ID, '--out', work,
-        '--notes', notes(chrome), '--release', '--app-store')
-
+def release_app(variant, app, chrome, tag, work, start):
+  """Releases one app on AltStore Classic, then on TestFlight and the App
+  Store, so App Review never holds up AltStore."""
+  settings = VARIANTS[variant]
   with open(os.path.join(app, 'Info.plist'), 'rb') as f:
     build = plistlib.load(f)['CFBundleVersion']
   altstore = os.path.join(REPO, 'altstore')
-  run(os.path.join(TOOLS, 'make-altstore-release.sh'), app, altstore,
-      notes(chrome))
-  ipa = os.path.join(altstore, f'BuiltInAIBrowser-{build}.ipa')
+  env = {**os.environ, 'IPA_PREFIX': settings['ipa_prefix']}
+  print('+ make-altstore-release.sh', variant, flush=True)
+  # `make-altstore-release.sh` signs a copy, so `app` stays as it is for
+  # `testflight.py`.
+  subprocess.run([os.path.join(TOOLS, 'make-altstore-release.sh'), app,
+                  altstore, notes(chrome)], env=env, check=True)
+  ipa = os.path.join(altstore, f'{settings["ipa_prefix"]}-{build}.ipa')
   run('gh', 'release', 'upload', tag, ipa, '--clobber', cwd=REPO)
-  run('gh', 'release', 'delete-asset', tag, UNSIGNED_ASSET, '--yes', cwd=REPO)
-  run('gh', 'release', 'edit', tag, '--draft=false', '--latest', cwd=REPO)
   os.remove(ipa)
+
+  if start == 'testflight':
+    override = ([] if not settings['config'] else
+                ['--config-override', os.path.join(TOOLS, settings['config'])])
+    run(os.path.join(TOOLS, 'testflight.py'), '--key-id', ASC_KEY_ID,
+        '--issuer-id', ASC_ISSUER_ID, '--app', app,
+        '--bundle-id', settings['bundle_id'], '--out', work,
+        '--notes', notes(chrome), '--release', '--app-store', *override)
+  run('gh', 'release', 'delete-asset', tag, settings['asset'], '--yes',
+      cwd=REPO)
+
+
+def release(chrome, tag):
+  """Publishes the GitHub release, and records the release."""
+  run('gh', 'release', 'edit', tag, '--draft=false', '--latest', cwd=REPO)
 
   with open(os.path.join(TOOLS, 'released.json'), 'w') as f:
     json.dump({'chrome': chrome}, f, indent=2)
@@ -139,10 +176,29 @@ def main():
                       default='testflight', help='skip the stages before this one')
   args = parser.parse_args()
   secrets()
-  with tempfile.TemporaryDirectory() as work:
-    app, entitlements = unpack(args.tag, work)
-    sign_ad_hoc(app, entitlements)
-    release(app, args.chrome, args.tag, work, args.start)
+  attached = assets(args.tag)
+  variants = [v for v, s in VARIANTS.items() if s['asset'] in attached]
+  if not variants:
+    sys.exit(f'{args.tag} has no unsigned app to release.')
+  # One app's App Review can fail while the other's goes through, so each
+  # app is released on its own, and the GitHub release goes out after both.
+  failed = []
+  for variant in variants:
+    print(f'\n== {variant}', flush=True)
+    with tempfile.TemporaryDirectory() as work:
+      try:
+        app, entitlements = unpack(args.tag, VARIANTS[variant]['asset'], work)
+        sign_ad_hoc(app, entitlements)
+        release_app(variant, app, args.chrome, args.tag, work, args.start)
+      except subprocess.CalledProcessError as error:
+        print(f'Releasing {variant} failed: {error}', flush=True)
+        failed.append(variant)
+  if len(failed) == len(variants):
+    sys.exit('No app was released.')
+  release(args.chrome, args.tag)
+  if failed:
+    sys.exit(f'Released Chrome {args.chrome}, except {", ".join(failed)}. '
+             'Its unsigned app stays on the release for another run.')
   print(f'Released Chrome {args.chrome}. Once App Review has approved it, it goes '
         'out on the App Store, and `altstore_pal.py` publishes it on AltStore '
         'PAL.')

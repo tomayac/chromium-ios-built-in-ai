@@ -36,6 +36,7 @@ import glob
 import json
 import os
 import plistlib
+import re
 import shutil
 import subprocess
 import sys
@@ -50,14 +51,20 @@ REPO = os.path.dirname(TOOLS)
 MAIN_SRC = os.environ.get('CHROMIUM_SRC', '/Volumes/SanDisk/chromium/src')
 RELEASE_ROOT = os.environ.get('RELEASE_ROOT', '/Volumes/SanDisk/chromium-release')
 RELEASE_SRC = os.path.join(RELEASE_ROOT, 'src')
-OUT_DIR = 'out/release'
+# The two apps, built from the same checkout: Chromium on WebKit, and the
+# build with Blink, whose args `blink.gn` changes.
+VARIANTS = {
+    'webkit': {'out': 'out/release', 'asset': 'Chromium-unsigned.zip',
+               'gn': None},
+    'blink': {'out': 'out/release-blink', 'asset': 'Chromium-blink-unsigned.zip',
+              'gn': 'blink.gn'},
+}
 CHROMIUM_URL = 'https://chromium.googlesource.com/chromium/src.git'
 WEB_AI_DEMOS_URL = 'https://github.com/GoogleChromeLabs/web-ai-demos.git'
 # The native backend of the Prompt API polyfill, which is not upstream yet.
 NATIVE_BACKEND_URL = 'https://github.com/tomayac/web-ai-demos.git'
 NATIVE_BACKEND_BRANCH = 'prompt-api-polyfill-native-backend'  # PR #558
 
-UNSIGNED_ASSET = 'Chromium-unsigned.zip'  # What `ci_release.py` signs.
 
 # App Store Connect: the API key, which stays in
 # ~/.appstoreconnect/private_keys, and the app.
@@ -238,6 +245,34 @@ def apply_patches(version):
              f'are {len(patches())} patches. Check the branch, or start over '
              'with `--from sync`.')
   write_patches(version)
+  apply_v8_patches()
+
+
+def v8_patches():
+  return sorted(glob.glob(os.path.join(REPO, 'patches', 'v8', '*.patch')))
+
+
+def apply_v8_patches():
+  """Applies patches/v8/ onto the V8 that the release pins, and writes them
+  back from it."""
+  v8 = os.path.join(RELEASE_SRC, 'v8')
+  pinned = git('ls-tree', 'HEAD', 'v8').stdout.split()[2]
+  applied = int(git('rev-list', '--count', f'{pinned}..HEAD', cwd=v8).stdout)
+  if applied == 0:
+    result = run('git', 'am', '-3', '--committer-date-is-author-date',
+                 *v8_patches(), cwd=v8, check=False)
+    if result.returncode:
+      sys.exit(f'A V8 patch did not apply. In {v8}, resolve the conflict, '
+               '`git add` the files, run `git am --continue`, and then run '
+               'this again with `--from patch`.')
+  elif applied != len(v8_patches()):
+    sys.exit(f'{v8} has {applied} commits on the pinned V8, but there are '
+             f'{len(v8_patches())} V8 patches. Check its branch, or start '
+             'over with `--from sync`.')
+  for path in v8_patches():
+    os.remove(path)
+  git('format-patch', '--no-signature', '--zero-commit', '--no-numbered',
+      '-o', os.path.join(REPO, 'patches', 'v8'), f'{pinned}..HEAD', cwd=v8)
 
 
 def write_patches(version):
@@ -289,9 +324,22 @@ def polyfills(version):
   write_patches(version)
 
 
-def gn_args():
+def gn_args(variant='webkit'):
   with open(os.path.join(TOOLS, 'release.gn')) as f:
     args = f.read()
+  overrides = VARIANTS[variant]['gn']
+  if overrides:
+    with open(os.path.join(TOOLS, overrides)) as f:
+      changes = re.findall(r'^(\w+) = (.+)$', f.read(), re.MULTILINE)
+    added = []
+    for name, value in changes:
+      args, found = re.subn(rf'^{name} = .+$', f'{name} = {value}', args,
+                            flags=re.MULTILINE)
+      if not found:
+        added.append(f'{name} = {value}')
+    if added:
+      args += f'\n# From {overrides}.\n' + '\n'.join(added) + '\n'
+
   with open(os.path.join(TOOLS, 'signing.json')) as f:
     signing = json.load(f)['gn_args']
   # The build signs nothing (see release.gn), so it only takes the bundle ID
@@ -302,21 +350,24 @@ def gn_args():
   return args
 
 
-def build():
+def build(variants):
   run('python3', 'third_party/litert_lm/fetch.py', cwd=RELEASE_SRC)
-  out = os.path.join(RELEASE_SRC, OUT_DIR)
-  os.makedirs(out, exist_ok=True)
-  with open(os.path.join(out, 'args.gn'), 'w') as f:
-    f.write(gn_args())
-  run('gn', 'gen', OUT_DIR, cwd=RELEASE_SRC)
-  run('autoninja', '-C', OUT_DIR, 'chrome', cwd=RELEASE_SRC)
+  for variant in variants:
+    out_dir = VARIANTS[variant]['out']
+    out = os.path.join(RELEASE_SRC, out_dir)
+    os.makedirs(out, exist_ok=True)
+    with open(os.path.join(out, 'args.gn'), 'w') as f:
+      f.write(gn_args(variant))
+    print(f'Building {variant} in {out_dir}.', flush=True)
+    run('gn', 'gen', out_dir, cwd=RELEASE_SRC)
+    run('autoninja', '-C', out_dir, 'chrome', cwd=RELEASE_SRC)
 
 
-def app_path():
-  return os.path.join(RELEASE_SRC, OUT_DIR, 'Chromium.app')
+def app_path(variant='webkit'):
+  return os.path.join(RELEASE_SRC, VARIANTS[variant]['out'], 'Chromium.app')
 
 
-def write_entitlements():
+def write_entitlements(variant):
   """Writes the entitlements of a sideload build, for `ci_release.py`.
 
   They come from the build's template, minus what signing for a team fills
@@ -328,7 +379,8 @@ def write_entitlements():
     entitlements = plistlib.load(f)
   entitlements = {key: value for key, value in entitlements.items()
                   if not (isinstance(value, str) and '$(' in value)}
-  with open(os.path.join(RELEASE_SRC, OUT_DIR, 'release.entitlements'), 'wb') as f:
+  out = os.path.join(RELEASE_SRC, VARIANTS[variant]['out'])
+  with open(os.path.join(out, 'release.entitlements'), 'wb') as f:
     plistlib.dump(entitlements, f)
 
 
@@ -343,24 +395,27 @@ def upload_asset(tag, path, attempts=4):
     time.sleep(30)
 
 
-def upload(version, altstore_only=False):
-  """Hands the build to the release workflow.
+def upload(version, variants, altstore_only=False):
+  """Hands the builds to the release workflow.
 
   With `altstore_only`, the workflow skips TestFlight and the App Store, which
   can wait on App Review, and releases on AltStore Classic only.
   """
-  with open(os.path.join(app_path(), 'Info.plist'), 'rb') as f:
+  with open(os.path.join(app_path(variants[0]), 'Info.plist'), 'rb') as f:
     tag = 'v' + plistlib.load(f)['CFBundleVersion']
-  write_entitlements()
-  out = os.path.join(RELEASE_SRC, OUT_DIR)
-  archive = os.path.join(out, UNSIGNED_ASSET)
-  if os.path.exists(archive):
-    os.remove(archive)
-  # `-y` keeps the frameworks' symlinks.
-  run('zip', '-qry', archive, 'Chromium.app', 'release.entitlements', cwd=out)
+  archives = []
+  for variant in variants:
+    write_entitlements(variant)
+    out = os.path.join(RELEASE_SRC, VARIANTS[variant]['out'])
+    archive = os.path.join(out, VARIANTS[variant]['asset'])
+    if os.path.exists(archive):
+      os.remove(archive)
+    # `-y` keeps the frameworks' symlinks.
+    run('zip', '-qry', archive, 'Chromium.app', 'release.entitlements', cwd=out)
+    archives.append(archive)
 
   # The workflow checks out the repository, so the patches go first.
-  run('git', 'add', 'patches', cwd=REPO)
+  run('git', 'add', '--all', 'patches', cwd=REPO)
   if run('git', 'diff', '--cached', '--quiet', cwd=REPO, check=False).returncode:
     run('git', 'commit', '-m', f'Catch up the patches with Chrome {version}',
         cwd=REPO)
@@ -369,11 +424,11 @@ def upload(version, altstore_only=False):
   title = f'Built-In AI Browser {tag[1:]}'
   if run('gh', 'release', 'view', tag, cwd=REPO, check=False,
          capture=True).returncode:
-    run('gh', 'release', 'create', tag, archive, '--draft', '--title', title,
+    run('gh', 'release', 'create', tag, '--draft', '--title', title,
         '--notes', f'Catches up with Chrome {version}.', cwd=REPO)
-  else:
+  for archive in archives:
     upload_asset(tag, archive)
-  os.remove(archive)
+    os.remove(archive)
   run('gh', 'workflow', 'run', 'release.yml', '-f', f'chrome={version}',
       '-f', f'tag={tag}', *(['-f', 'from=altstore'] if altstore_only else []),
       cwd=REPO)
@@ -425,9 +480,15 @@ def main():
   parser.add_argument('--altstore-only', action='store_true',
                       help='release on AltStore Classic only, without '
                       'TestFlight and the App Store')
+  parser.add_argument('--apps', default='webkit,blink',
+                      help='which apps to build and release, of webkit and '
+                      'blink (default: both)')
   parser.add_argument('--from', dest='start', choices=STAGES, default='sync',
                       help='skip the stages before this one')
   args = parser.parse_args()
+  variants = args.apps.split(',')
+  if not variants or set(variants) - set(VARIANTS):
+    parser.error(f'--apps takes {", ".join(VARIANTS)}.')
 
   if not args.no_release:
     print('== AltStore PAL', flush=True)
@@ -446,13 +507,14 @@ def main():
   for stage in stages:
     print(f'\n== {stage}', flush=True)
     {'sync': sync, 'patch': apply_patches, 'polyfills': polyfills,
-     'build': lambda v: build(),
-     'upload': lambda v: upload(v, args.altstore_only)}[stage](version)
+     'build': lambda v: build(variants),
+     'upload': lambda v: upload(v, variants, args.altstore_only)}[stage](version)
   if 'upload' in stages:
     print(f'\nStarted the release of Chrome {version}. Follow it with '
           '`gh run watch`.')
   else:
-    print(f'\nBuilt {app_path()}, unsigned.')
+    for variant in variants:
+      print(f'\nBuilt {app_path(variant)}, unsigned.')
 
 
 if __name__ == '__main__':

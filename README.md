@@ -148,12 +148,17 @@ ffmpeg_branding = "Chrome"
 ios_application_icons_target = "//ios/chrome/app/resources:built_in_ai_blink_icons"
 ```
 
-plus the arguments of the release build above. Web content then shares the
-browser's process, unsandboxed, and JavaScript runs interpreted. Such a build
-installs as a development build, through AltStore Classic or SideStore, and
-through TestFlight to internal testers. App Review and notarization require the
-entitlement for an engine other than WebKit, so the public TestFlight link and
-AltStore PAL stay with the WebKit build.
+plus the arguments of the release build above, which `ios-tools/blink.gn` spells
+out for `catch_up.py`. `use_browser_engine_kit = false` also leaves
+BrowserEngineKit and BrowserEngineCore out of the app, and V8's JIT write
+protection with them (`patches/v8/`). Web content then shares the browser's
+process, unsandboxed, and JavaScript runs interpreted. Such a build installs as
+a development build and through AltStore Classic or SideStore. Beta App Review
+approved it for public TestFlight testing, as an app of its own:
+https://testflight.apple.com/join/ZhB24R2f. App Review Guideline 2.5.6 asks apps
+that browse the web to use WebKit, unless they have the browser engine
+entitlement, so the App Store may well turn it down. Notarization checks that
+guideline too, so AltStore PAL stays with the WebKit build.
 
 - **Language detection:** Blink's LanguageDetector runs the model Chrome
   downloads, of which Chromium has a copy as test data
@@ -373,8 +378,8 @@ iOS, any unique name, and the App ID's bundle ID.
 
 AltStore PAL, the AltStore edition from the EU app marketplace, installs only
 apps that Apple has approved, through notarization or App Store review, and
-needs no Apple ID or computer. `catch_up.py` publishes each approved version
-on its next run. By hand:
+needs no Apple ID or computer. `catch_up.py` publishes each approved version on
+its next run. By hand:
 
 ```sh
 ios-tools/altstore_pal.py --key-id <key id> --issuer-id <issuer id> \
@@ -389,12 +394,12 @@ writes `altstore/pal/source.json`, a source of its own with the app's
 downloads.
 
 GitHub Pages comes from `.github/workflows/pages.yml`, which runs on every push
-to `main`. `ios-tools/assemble_site.py` puts the test pages, the privacy
-policy, and `altstore/` together, and places the package of
-`altstore/pal/source.json` at `altstore/pal/<build>/`, where its
-`manifest.json` expects it. Once it is live, the install page shows an **Add to
-AltStore PAL** button, which opens AltStore PAL through its own
-`altstore-pal://` scheme even where AltStore Classic is installed too.
+to `main`. `ios-tools/assemble_site.py` puts the test pages, the privacy policy,
+and `altstore/` together, and places the package of `altstore/pal/source.json`
+at `altstore/pal/<build>/`, where its `manifest.json` expects it. Once it is
+live, the install page shows an **Add to AltStore PAL** button, which opens
+AltStore PAL through its own `altstore-pal://` scheme even where AltStore
+Classic is installed too.
 
 The app first has to be authorized for AltStore PAL once: AltStore issues a
 marketplace token for the team's Developer ID
@@ -409,28 +414,34 @@ than the one in `ios-tools/released.json`, it:
 
 1. checks out that Chrome release in a Chromium checkout of its own, a git
    worktree of the main one in `$RELEASE_ROOT`, and syncs its dependencies,
-2. applies `patches/` onto it and writes them back, so they keep up with
-   Chrome's changes,
+2. applies `patches/` onto it, and `patches/v8/` onto its V8, and writes them
+   back, so they keep up with Chrome's changes,
 3. rebuilds the polyfill bundle from the newest web-ai-demos, and folds any
    change into the patch that adds it,
-4. builds the app with `ios-tools/release.gn`, unsigned, since Santa may not
-   let `codesign` run on the Mac that builds it, and
-5. pushes the new patches, attaches the app to a draft GitHub release, and
+4. builds both apps, unsigned, since Santa may not let `codesign` run on the Mac
+   that builds it: Chromium on WebKit with `ios-tools/release.gn` in
+   `out/release`, and the build with Blink, with the changes of
+   `ios-tools/blink.gn`, in `out/release-blink`, and
+5. pushes the new patches, attaches both apps to a draft GitHub release, and
    starts the release workflow.
 
 ```sh
-ios-tools/catch_up.py --no-release   # Stop after the build.
+ios-tools/catch_up.py --no-release     # Stop after the build.
 ios-tools/catch_up.py --from upload
-gh run watch                         # Follow the release workflow.
+ios-tools/catch_up.py --altstore-only  # Skip TestFlight and the App Store.
+ios-tools/catch_up.py --apps blink     # Only one of the apps.
+gh run watch                           # Follow the release workflow.
 ```
 
 The release workflow, `.github/workflows/release.yml`, runs
-`ios-tools/ci_release.py` on a GitHub-hosted Mac. It signs the app ad hoc with
-the entitlements of a sideload build, releases it on TestFlight and submits it
-for App Store review (`testflight.py --release --app-store`), packages it for
-AltStore Classic, publishes the GitHub release with the `.ipa` in place of the
-unsigned app, and commits the AltStore source and `released.json`. It signs
-with the Apple Distribution identity of `asc_provision.py`'s keychain, which
+`ios-tools/ci_release.py` on a GitHub-hosted Mac. For each app, it signs the app
+ad hoc with the entitlements of a sideload build, packages it for AltStore
+Classic and attaches the `.ipa` to the release, then releases it on TestFlight
+and submits it for App Store review (`testflight.py --release --app-store`). The
+build with Blink takes its texts from `ios-tools/testflight-blink.json`, which
+replaces those of `testflight.json`. Then it publishes the GitHub release and
+commits the AltStore source and `released.json`. It signs with the Apple
+Distribution identity of `asc_provision.py`'s keychain, which
 `ios-tools/ci_secrets.sh` stores as a repository secret, together with the App
 Store Connect API key and `testflight.json`. Run that script once, and again
 when the distribution certificate changes.
@@ -438,8 +449,8 @@ when the distribution certificate changes.
 Without a newer Chrome, it stops right away. Every stage can run again, and
 `--from` skips the ones before it. If a patch no longer applies, the script
 stops in the middle of `git am` in the release checkout: resolve the conflict,
-run `git am --continue`, and run the script again with `--from patch`. Once
-App Review has approved the version, it goes out on the App Store, and
+run `git am --continue`, and run the script again with `--from patch`. Once App
+Review has approved the version, it goes out on the App Store, and
 `altstore_pal.py` publishes it on AltStore PAL.
 
 The script fetches Chromium and its dependencies over public HTTPS, also where
