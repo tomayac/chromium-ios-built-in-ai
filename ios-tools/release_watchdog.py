@@ -12,9 +12,12 @@ to run by hand. Once the release is out, it closes the issue again.
 
 Usage (in the release watchdog workflow, with `GH_TOKEN` set):
   release_watchdog.py [--test]
+  release_watchdog.py --title TITLE --body BODY
 
 `--test` opens the reminder right away, marked as a test, to check that it
-gets noticed.
+gets noticed. `--title` and `--body` open the issue the Mac's weekly run sends
+when it fails, so that it comes from the workflow and GitHub emails about it:
+GitHub emails nobody about an issue they opened themselves.
 """
 
 import datetime
@@ -64,6 +67,13 @@ def open_reminders():
 
 
 def main():
+  if '--title' in sys.argv and '--body' in sys.argv:
+    title = sys.argv[sys.argv.index('--title') + 1]
+    body = sys.argv[sys.argv.index('--body') + 1]
+    if title and body:
+      url = gh('issue', 'create', '--title', title, '--body', body).strip()
+      print(f'Opened {url}.')
+      return
   with urllib.request.urlopen(DASH, timeout=30) as response:
     stable = json.load(response)[0]
   version = stable['version']

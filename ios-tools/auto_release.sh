@@ -9,8 +9,10 @@
 #
 # It works from any directory and without a terminal of its own: it sets up
 # the PATH, Xcode, and git's credentials, keeps the Mac awake while it builds,
-# and logs to $RELEASE_LOGS. If `catch_up.py` fails, it opens a GitHub issue
-# with the end of the log.
+# and logs to $RELEASE_LOGS. If `catch_up.py` fails, the release watchdog
+# workflow opens a GitHub issue with the end of the log. The workflow opens it,
+# and not this script, because GitHub emails nobody about an issue they opened
+# themselves.
 
 set -u
 REPO=${0:A:h:h}
@@ -66,8 +68,14 @@ Otherwise, once fixed, run it again from the start:
 \`\`\`
 EOF
 )
-  url=$(gh issue create -R "$GITHUB_REPO" \
-    --title "Weekly release failed ($(date +%Y-%m-%d))" --body "$body") &&
-    print "Opened $url."
+  title="Weekly release failed ($(date +%Y-%m-%d))"
+  if gh workflow run release-watchdog.yml -R "$GITHUB_REPO" -f "title=$title" \
+      -f "body=$body" >>"$LOG" 2>&1; then
+    print "Asked the release watchdog to open an issue: $title"
+  else
+    # Without the workflow, an issue of one's own is better than none.
+    url=$(gh issue create -R "$GITHUB_REPO" --title "$title" --body "$body") &&
+      print "Opened $url."
+  fi
 fi
 exit $code

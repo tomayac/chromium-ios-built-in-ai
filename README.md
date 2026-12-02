@@ -464,7 +464,9 @@ every Monday at 10:00, and launchd catches up on a run the Mac slept through.
 The script sets up its own environment, so it also works pasted into any
 terminal, keeps the Mac awake while it builds, and logs to the SanDisk volume.
 It runs `catch_up.py`, which does nothing when no newer Chrome Stable is out. If
-it fails, it opens an issue with the end of the log.
+it fails, the release watchdog workflow opens an issue with the end of the log.
+The workflow opens it, and not the script, because GitHub emails nobody about
+an issue they opened themselves.
 
 ```sh
 ios-tools/install_weekly_release.sh            # Install or update the job.

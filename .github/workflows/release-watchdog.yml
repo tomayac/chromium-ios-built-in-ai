@@ -2,7 +2,9 @@
 # SPDX-License-Identifier: Apache-2.0
 #
 # Checks that the weekly release on the Mac went out, and opens an issue with
-# the command to run by hand when it didn't: the Mac may have been off.
+# the command to run by hand when it didn't: the Mac may have been off. The
+# Mac's run also calls this when it fails, so that the issue comes from this
+# workflow, which GitHub emails the owner about.
 
 name: Release watchdog
 
@@ -16,6 +18,14 @@ on:
         description: Open a test reminder, to check that it gets noticed
         type: boolean
         default: false
+      title:
+        description: The title of a failure issue (from the Mac's run)
+        type: string
+        default: ''
+      body:
+        description: The body of a failure issue (from the Mac's run)
+        type: string
+        default: ''
 
 permissions:
   contents: read
@@ -31,4 +41,6 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           TEST: ${{ inputs.test && '--test' || '' }}
-        run: python3 ios-tools/release_watchdog.py $TEST
+          TITLE: ${{ inputs.title }}
+          BODY: ${{ inputs.body }}
+        run: python3 ios-tools/release_watchdog.py $TEST --title "$TITLE" --body "$BODY"
