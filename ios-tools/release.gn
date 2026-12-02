@@ -12,6 +12,10 @@ is_debug = false
 is_component_build = false
 dcheck_always_on = false
 symbol_level = 0
+# Strips the local symbols, as official builds do: about 130 MB less for the
+# build with Blink, which App Store Connect otherwise processes to over the
+# 200 MB that downloads over cellular without asking.
+enable_stripping = true
 use_remoteexec = true
 enable_litert_lm = true
 
