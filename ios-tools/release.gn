@@ -16,6 +16,11 @@ symbol_level = 0
 # build with Blink, which App Store Connect otherwise processes to over the
 # 200 MB that downloads over cellular without asking.
 enable_stripping = true
+# Stripping on iOS works as in official builds, with dSYMs: without them,
+# the links declare `.unstripped` copies that only the macOS config asks the
+# linker driver for, and the build fails. With `symbol_level = 0` the dSYMs
+# stay small, and they live outside the app.
+enable_dsyms = true
 use_remoteexec = true
 enable_litert_lm = true
 
