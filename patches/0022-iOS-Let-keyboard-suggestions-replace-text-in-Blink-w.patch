@@ -1,0 +1,351 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Thomas Steiner <tomac@chromium.org>
+Date: Wed, 2 Dec 2026 18:19:23 +0100
+Subject: [PATCH] [iOS] Let keyboard suggestions replace text in Blink without
+ BrowserEngineKit
+
+Without BrowserEngineKit, UIKit drives the web view through UITextInput,
+whose position methods returned nil and whose replaceRange:withText: did
+nothing. Picking a keyboard suggestion for a partial word, such as
+"Computer" for "Compu", replaces the word through replaceRange:withText:
+and then inserts a space, so only the space arrived.
+
+Positions and ranges now carry UTF-16 offsets into the focused field's
+text, from its TextInputState. textInRange: returns that text,
+replaceRange:withText: commits the new text over the range, and the view
+uses UITextInputStringTokenizer to find words.
+---
+ .../render_widget_host_view_ios_uiview.mm     | 202 ++++++++++++++++--
+ 1 file changed, 182 insertions(+), 20 deletions(-)
+
+diff --git a/content/browser/renderer_host/render_widget_host_view_ios_uiview.mm b/content/browser/renderer_host/render_widget_host_view_ios_uiview.mm
+index 53f77b62ff1e5..7ebe4feffa199 100644
+--- a/content/browser/renderer_host/render_widget_host_view_ios_uiview.mm
++++ b/content/browser/renderer_host/render_widget_host_view_ios_uiview.mm
+@@ -4,6 +4,8 @@
+ 
+ #include "content/browser/renderer_host/render_widget_host_view_ios_uiview.h"
+ 
++#include <algorithm>
++
+ #include "base/apple/foundation_util.h"
+ #include "base/strings/sys_string_conversions.h"
+ #include "components/input/native_web_keyboard_event.h"
+@@ -27,55 +29,105 @@ NSString* const kDoneAccessoryImageName = @"checkmark";
+ }  // namespace
+ 
+ #pragma mark - BETextPosition
++// A position in the focused text field: where it is on screen, and its UTF-16
++// offset into the field's text, when known. UIKit's text system works with
++// offsets, for example to replace the word a keyboard suggestion completes.
+ @interface BETextPosition : UITextPosition {
+   CGRect rect_;
++  NSInteger offset_;
+ }
+ - (instancetype)initWithRect:(CGRect)rect;
+-
++- (instancetype)initWithOffset:(NSInteger)offset rect:(CGRect)rect;
++- (CGRect)rect;
++- (NSInteger)offset;
+ @end
+ 
+ @implementation BETextPosition
+ - (instancetype)initWithRect:(CGRect)rect {
+-  rect_ = rect;
+-  return [self init];
++  return [self initWithOffset:NSNotFound rect:rect];
++}
++- (instancetype)initWithOffset:(NSInteger)offset rect:(CGRect)rect {
++  self = [super init];
++  if (self) {
++    rect_ = rect;
++    offset_ = offset;
++  }
++  return self;
+ }
+ - (CGRect)rect {
+   return rect_;
+ }
++- (NSInteger)offset {
++  return offset_;
++}
+ @end
+ 
+ #pragma mark - BETextRange
+ @interface BETextRange : UITextRange {
+   CGRect start_;
+   CGRect end_;
++  NSInteger startOffset_;
++  NSInteger endOffset_;
+ }
+ - (instancetype)initWithRegion:
+     (const content::TextInputManager::SelectionRegion*)region;
++- (instancetype)initWithStartOffset:(NSInteger)start
++                          endOffset:(NSInteger)end
++                          startRect:(CGRect)startRect
++                            endRect:(CGRect)endRect;
++- (NSInteger)startOffset;
++- (NSInteger)endOffset;
+ @end
+ 
+ @implementation BETextRange
+ 
+ - (instancetype)initWithRegion:
+     (const content::TextInputManager::SelectionRegion*)region {
+-  start_ = CGRectMake(region->anchor.edge_start_rounded().x(),
+-                      region->anchor.edge_start_rounded().y(), 1,
+-                      region->anchor.GetHeight());
++  return [self
++      initWithStartOffset:NSNotFound
++                endOffset:NSNotFound
++                startRect:CGRectMake(region->anchor.edge_start_rounded().x(),
++                                     region->anchor.edge_start_rounded().y(), 1,
++                                     region->anchor.GetHeight())
++                  endRect:CGRectMake(region->focus.edge_start_rounded().x(),
++                                     region->focus.edge_start_rounded().y(), 1,
++                                     region->focus.GetHeight())];
++}
++
++- (instancetype)initWithStartOffset:(NSInteger)start
++                          endOffset:(NSInteger)end
++                          startRect:(CGRect)startRect
++                            endRect:(CGRect)endRect {
++  self = [super init];
++  if (self) {
++    startOffset_ = start;
++    endOffset_ = end;
++    start_ = startRect;
++    end_ = endRect;
++  }
++  return self;
++}
+ 
+-  end_ = CGRectMake(region->focus.edge_start_rounded().x(),
+-                    region->focus.edge_start_rounded().y(), 1,
+-                    region->focus.GetHeight());
+-  return [self init];
++- (NSInteger)startOffset {
++  return startOffset_;
++}
++
++- (NSInteger)endOffset {
++  return endOffset_;
+ }
+ 
+ - (BOOL)isEmpty {
++  if (startOffset_ != NSNotFound && endOffset_ != NSNotFound) {
++    return startOffset_ == endOffset_;
++  }
+   return CGRectEqualToRect(start_, end_);
+ }
+ 
+ - (UITextPosition*)start {
+-  return [[BETextPosition alloc] initWithRect:end_];
++  return [[BETextPosition alloc] initWithOffset:startOffset_ rect:end_];
+ }
+ - (UITextPosition*)end {
+-  return [[BETextPosition alloc] initWithRect:end_];
++  return [[BETextPosition alloc] initWithOffset:endOffset_ rect:end_];
+ }
+ @end
+ 
+@@ -136,6 +188,9 @@ NSString* const kDoneAccessoryImageName = @"checkmark";
+     text_interaction_ = [[BETextInteraction alloc] init];
+     [self addInteraction:text_interaction_];
+ #endif
++    // The default tokenizer finds words through the offsets below, which is
++    // how the keyboard knows which partial word a suggestion replaces.
++    tokenizer = [[UITextInputStringTokenizer alloc] initWithTextInput:self];
+     self.multipleTouchEnabled = YES;
+     self.autoresizingMask =
+         UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+@@ -1189,11 +1244,27 @@ NSString* const kDoneAccessoryImageName = @"checkmark";
+ }
+ 
+ - (UITextPosition*)beginningOfDocument {
+-  return nil;
++  return [self positionAtOffset:0];
+ }
+ 
+ - (UITextPosition*)endOfDocument {
+-  return nil;
++  return [self positionAtOffset:[self editText].length];
++}
++
++// The length of the focused field's text, which offsets may not exceed.
++- (NSInteger)textLength {
++  return [self editText].length;
++}
++
++- (BETextPosition*)positionAtOffset:(NSInteger)offset {
++  return [[BETextPosition alloc] initWithOffset:offset rect:CGRectNull];
++}
++
++// The offset of `position`, or `NSNotFound` if it has none, such as a
++// position from before this view tracked offsets.
++- (NSInteger)offsetOfPosition:(UITextPosition*)position {
++  BETextPosition* be_position = base::apple::ObjCCast<BETextPosition>(position);
++  return be_position ? [be_position offset] : NSNotFound;
+ }
+ 
+ - (BOOL)hasText {
+@@ -1237,17 +1308,58 @@ NSString* const kDoneAccessoryImageName = @"checkmark";
+ 
+ - (UITextRange*)selectedTextRange {
+   auto* region = [self selectionRegion];
++  const ui::mojom::TextInputState* state = [self editState];
++  if (region && state) {
++    BETextRange* rects = [[BETextRange alloc] initWithRegion:region];
++    BETextPosition* start = base::apple::ObjCCast<BETextPosition>(rects.start);
++    return [[BETextRange alloc]
++        initWithStartOffset:state->selection.GetMin()
++                  endOffset:state->selection.GetMax()
++                  startRect:start ? [start rect] : CGRectNull
++                    endRect:start ? [start rect] : CGRectNull];
++  }
++  if (state) {
++    return [[BETextRange alloc] initWithStartOffset:state->selection.GetMin()
++                                          endOffset:state->selection.GetMax()
++                                          startRect:CGRectNull
++                                            endRect:CGRectNull];
++  }
+   if (region) {
+     return [[BETextRange alloc] initWithRegion:region];
+   }
+ 
+   return nil;
+ }
++
+ - (nullable NSString*)textInRange:(UITextRange*)range {
+-  return nil;
++  BETextRange* be_range = base::apple::ObjCCast<BETextRange>(range);
++  if (!be_range || [be_range startOffset] == NSNotFound ||
++      [be_range endOffset] == NSNotFound) {
++    return nil;
++  }
++  NSString* text = [self editText];
++  NSInteger start =
++      std::clamp<NSInteger>([be_range startOffset], 0, text.length);
++  NSInteger end =
++      std::clamp<NSInteger>([be_range endOffset], start, text.length);
++  return [text substringWithRange:NSMakeRange(start, end - start)];
+ }
+ 
++// The keyboard completes a word with this, for example when a suggestion is
++// picked: it replaces the partial word with the whole one and then inserts a
++// space with `insertText:`.
+ - (void)replaceRange:(UITextRange*)range withText:(NSString*)text {
++  BETextRange* be_range = base::apple::ObjCCast<BETextRange>(range);
++  if (!_view || !be_range || [be_range startOffset] == NSNotFound ||
++      [be_range endOffset] == NSNotFound) {
++    return;
++  }
++  NSInteger length = [self textLength];
++  NSInteger start = std::clamp<NSInteger>([be_range startOffset], 0, length);
++  NSInteger end = std::clamp<NSInteger>([be_range endOffset], start, length);
++  _markedText.clear();
++  _view->ImeCommitText(base::SysNSStringToUTF16(text ? text : @""),
++                       gfx::Range(start, end), 0);
+ }
+ 
+ - (void)setMarkedText:(nullable NSString*)markedText
+@@ -1277,34 +1389,76 @@ NSString* const kDoneAccessoryImageName = @"checkmark";
+ 
+ - (nullable UITextRange*)textRangeFromPosition:(UITextPosition*)fromPosition
+                                     toPosition:(UITextPosition*)toPosition {
+-  return nil;
++  NSInteger from = [self offsetOfPosition:fromPosition];
++  NSInteger to = [self offsetOfPosition:toPosition];
++  if (from == NSNotFound || to == NSNotFound) {
++    return nil;
++  }
++  return [[BETextRange alloc] initWithStartOffset:std::min(from, to)
++                                        endOffset:std::max(from, to)
++                                        startRect:CGRectNull
++                                          endRect:CGRectNull];
+ }
+ 
+ - (nullable UITextPosition*)positionFromPosition:(UITextPosition*)position
+                                           offset:(NSInteger)offset {
+-  return nil;
++  NSInteger from = [self offsetOfPosition:position];
++  if (from == NSNotFound) {
++    return nil;
++  }
++  NSInteger result = from + offset;
++  if (result < 0 || result > [self textLength]) {
++    return nil;
++  }
++  return [self positionAtOffset:result];
+ }
+ 
+ - (nullable UITextPosition*)positionFromPosition:(UITextPosition*)position
+                                      inDirection:
+                                          (UITextLayoutDirection)direction
+                                           offset:(NSInteger)offset {
++  switch (direction) {
++    case UITextLayoutDirectionLeft:
++    case UITextLayoutDirectionUp:
++      return [self positionFromPosition:position offset:-offset];
++    case UITextLayoutDirectionRight:
++    case UITextLayoutDirectionDown:
++      return [self positionFromPosition:position offset:offset];
++  }
+   return nil;
+ }
+ 
+ - (NSComparisonResult)comparePosition:(UITextPosition*)position
+                            toPosition:(UITextPosition*)other {
+-  return NSOrderedSame;
++  NSInteger a = [self offsetOfPosition:position];
++  NSInteger b = [self offsetOfPosition:other];
++  if (a == NSNotFound || b == NSNotFound || a == b) {
++    return NSOrderedSame;
++  }
++  return a < b ? NSOrderedAscending : NSOrderedDescending;
+ }
+ 
+ - (NSInteger)offsetFromPosition:(UITextPosition*)from
+                      toPosition:(UITextPosition*)toPosition {
+-  return 0;
++  NSInteger a = [self offsetOfPosition:from];
++  NSInteger b = [self offsetOfPosition:toPosition];
++  if (a == NSNotFound || b == NSNotFound) {
++    return 0;
++  }
++  return b - a;
+ }
+ 
+ - (nullable UITextPosition*)positionWithinRange:(UITextRange*)range
+                             farthestInDirection:
+                                 (UITextLayoutDirection)direction {
++  switch (direction) {
++    case UITextLayoutDirectionLeft:
++    case UITextLayoutDirectionUp:
++      return range.start;
++    case UITextLayoutDirectionRight:
++    case UITextLayoutDirectionDown:
++      return range.end;
++  }
+   return nil;
+ }
+ 
+@@ -1326,9 +1480,17 @@ NSString* const kDoneAccessoryImageName = @"checkmark";
+ 
+ - (CGRect)caretRectForPosition:(UITextPosition*)position {
+   BETextPosition* be_position = base::apple::ObjCCast<BETextPosition>(position);
+-  if (be_position) {
++  if (be_position && !CGRectIsNull([be_position rect])) {
+     return [be_position rect];
+   }
++  // Positions made from offsets have no rect of their own. Use the caret's,
++  // which is where the keyboard looks for the text it works on.
++  auto* region = [self selectionRegion];
++  if (region) {
++    return CGRectMake(region->focus.edge_start_rounded().x(),
++                      region->focus.edge_start_rounded().y(), 1,
++                      region->focus.GetHeight());
++  }
+   return CGRectNull;
+ }
+ 
