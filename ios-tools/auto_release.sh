@@ -10,7 +10,7 @@
 # It works from any directory and without a terminal of its own: it sets up
 # the PATH, Xcode, and git's credentials, keeps the Mac awake while it builds,
 # and logs to $RELEASE_LOGS. If `catch_up.py` fails, it opens a GitHub issue
-# with the end of the log, and shows a notification.
+# with the end of the log.
 
 set -u
 REPO=${0:A:h:h}
@@ -69,9 +69,5 @@ EOF
   url=$(gh issue create -R "$GITHUB_REPO" \
     --title "Weekly release failed ($(date +%Y-%m-%d))" --body "$body") &&
     print "Opened $url."
-  # GitHub doesn't notify people of their own issues, so the Mac does. The
-  # release watchdog workflow emails on Tuesday if the release is still due.
-  osascript -e "display notification \"See ${url:-$LOG}\" with title \"Chromium release failed\"" \
-    2>/dev/null
 fi
 exit $code
