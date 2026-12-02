@@ -28,7 +28,7 @@ has approved the version, the next run publishes it on AltStore PAL.
 
 Usage:
   catch_up.py [--version 157.0.8103.37] [--force] [--no-release]
-              [--from sync|patch|polyfills|build|upload]
+              [--altstore-only] [--from sync|patch|polyfills|build|upload]
 """
 
 import argparse
@@ -343,8 +343,12 @@ def upload_asset(tag, path, attempts=4):
     time.sleep(30)
 
 
-def upload(version):
-  """Hands the build to the release workflow."""
+def upload(version, altstore_only=False):
+  """Hands the build to the release workflow.
+
+  With `altstore_only`, the workflow skips TestFlight and the App Store, which
+  can wait on App Review, and releases on AltStore Classic only.
+  """
   with open(os.path.join(app_path(), 'Info.plist'), 'rb') as f:
     tag = 'v' + plistlib.load(f)['CFBundleVersion']
   write_entitlements()
@@ -371,7 +375,8 @@ def upload(version):
     upload_asset(tag, archive)
   os.remove(archive)
   run('gh', 'workflow', 'run', 'release.yml', '-f', f'chrome={version}',
-      '-f', f'tag={tag}', cwd=REPO)
+      '-f', f'tag={tag}', *(['-f', 'from=altstore'] if altstore_only else []),
+      cwd=REPO)
 
 
 def chrome_version(app_version):
@@ -417,6 +422,9 @@ def main():
                       help='run even if this version is already released')
   parser.add_argument('--no-release', action='store_true',
                       help='stop after the build')
+  parser.add_argument('--altstore-only', action='store_true',
+                      help='release on AltStore Classic only, without '
+                      'TestFlight and the App Store')
   parser.add_argument('--from', dest='start', choices=STAGES, default='sync',
                       help='skip the stages before this one')
   args = parser.parse_args()
@@ -438,7 +446,8 @@ def main():
   for stage in stages:
     print(f'\n== {stage}', flush=True)
     {'sync': sync, 'patch': apply_patches, 'polyfills': polyfills,
-     'build': lambda v: build(), 'upload': upload}[stage](version)
+     'build': lambda v: build(),
+     'upload': lambda v: upload(v, args.altstore_only)}[stage](version)
   if 'upload' in stages:
     print(f'\nStarted the release of Chrome {version}. Follow it with '
           '`gh run watch`.')
