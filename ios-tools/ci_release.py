@@ -278,7 +278,8 @@ def main():
   if len(failed) == len(variants):
     sys.exit('No app was released.')
   if args.start == 'testflight-only':
-    run('gh', 'release', 'delete', args.tag, '--yes', '--cleanup-tag',
+    # A draft release has no tag yet, so deleting the draft is all there is.
+    run('gh', 'release', 'delete', args.tag, '--yes',
         cwd=REPO)
     if failed:
       sys.exit(f'Uploading {", ".join(failed)} to TestFlight failed.')
