@@ -203,6 +203,17 @@ def release_app(variant, app, chrome, tag, work, start):
   run('gh', 'release', 'upload', tag, ipa, '--clobber', cwd=REPO)
   os.remove(ipa)
 
+  if start == 'testflight-only':
+    # A build for internal testers: no AltStore, no App Store, no public link.
+    override = ([] if not settings['config'] else
+                ['--config-override', os.path.join(TOOLS, settings['config'])])
+    run(os.path.join(TOOLS, 'testflight.py'), '--key-id', ASC_KEY_ID,
+        '--issuer-id', ASC_ISSUER_ID, '--app', app,
+        '--bundle-id', settings['bundle_id'], '--out', work, *override)
+    run('gh', 'release', 'delete-asset', tag, settings['asset'], '--yes',
+        cwd=REPO)
+    return
+
   if start == 'testflight':
     override = ([] if not settings['config'] else
                 ['--config-override', os.path.join(TOOLS, settings['config'])])
@@ -239,8 +250,12 @@ def main():
   parser.add_argument('--chrome', required=True, help='the Chrome version')
   parser.add_argument('--tag', required=True,
                       help='the draft GitHub release with the unsigned app')
-  parser.add_argument('--from', dest='start', choices=['testflight', 'altstore'],
-                      default='testflight', help='skip the stages before this one')
+  parser.add_argument('--from', dest='start',
+                      choices=['testflight', 'altstore', 'testflight-only'],
+                      default='testflight',
+                      help='skip the stages before this one, or, with '
+                      'testflight-only, upload for internal testers and '
+                      'release nothing')
   args = parser.parse_args()
   secrets()
   attached = assets(args.tag)
@@ -262,6 +277,13 @@ def main():
         failed.append(variant)
   if len(failed) == len(variants):
     sys.exit('No app was released.')
+  if args.start == 'testflight-only':
+    run('gh', 'release', 'delete', args.tag, '--yes', '--cleanup-tag',
+        cwd=REPO)
+    if failed:
+      sys.exit(f'Uploading {", ".join(failed)} to TestFlight failed.')
+    print('The builds are on TestFlight for internal testers.')
+    return
   release(args.chrome, args.tag)
   if failed:
     sys.exit(f'Released Chrome {args.chrome}, except {", ".join(failed)}. '

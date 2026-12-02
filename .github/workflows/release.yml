@@ -28,7 +28,7 @@ on:
       from:
         description: Where to start, to skip what an earlier run did
         type: choice
-        options: [testflight, altstore]
+        options: [testflight, altstore, testflight-only]
         default: testflight
 
 permissions:

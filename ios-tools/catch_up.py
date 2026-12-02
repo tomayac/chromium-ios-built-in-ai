@@ -28,7 +28,8 @@ has approved the version, the next run publishes it on AltStore PAL.
 
 Usage:
   catch_up.py [--version 157.0.8103.37] [--force] [--no-release]
-              [--altstore-only] [--from sync|patch|polyfills|build|upload]
+              [--altstore-only | --testflight-only] [--apps webkit,blink]
+              [--from sync|patch|polyfills|build|upload]
 """
 
 import argparse
@@ -395,14 +396,19 @@ def upload_asset(tag, path, attempts=4):
     time.sleep(30)
 
 
-def upload(version, variants, altstore_only=False):
+def upload(version, variants, altstore_only=False, testflight_only=False):
   """Hands the builds to the release workflow.
 
   With `altstore_only`, the workflow skips TestFlight and the App Store, which
-  can wait on App Review, and releases on AltStore Classic only.
+  can wait on App Review, and releases on AltStore Classic only. With
+  `testflight_only`, it uploads the builds for internal testers and releases
+  nothing, through a draft release of their own that it deletes afterwards.
   """
   with open(os.path.join(app_path(variants[0]), 'Info.plist'), 'rb') as f:
     tag = 'v' + plistlib.load(f)['CFBundleVersion']
+  if testflight_only:
+    tag += '-testflight'
+
   archives = []
   for variant in variants:
     write_entitlements(variant)
@@ -431,6 +437,7 @@ def upload(version, variants, altstore_only=False):
     os.remove(archive)
   run('gh', 'workflow', 'run', 'release.yml', '-f', f'chrome={version}',
       '-f', f'tag={tag}', *(['-f', 'from=altstore'] if altstore_only else []),
+      *(['-f', 'from=testflight-only'] if testflight_only else []),
       cwd=REPO)
 
 
@@ -480,6 +487,10 @@ def main():
   parser.add_argument('--altstore-only', action='store_true',
                       help='release on AltStore Classic only, without '
                       'TestFlight and the App Store')
+  parser.add_argument('--testflight-only', action='store_true',
+                      help='upload to TestFlight for internal testers and '
+                      'release nothing, for example to try a fix on the '
+                      'version already released (with --force)')
   parser.add_argument('--apps', default='webkit,blink',
                       help='which apps to build and release, of webkit and '
                       'blink (default: both)')
@@ -490,7 +501,7 @@ def main():
   if not variants or set(variants) - set(VARIANTS):
     parser.error(f'--apps takes {", ".join(VARIANTS)}.')
 
-  if not args.no_release:
+  if not args.no_release and not args.testflight_only:
     print('== AltStore PAL', flush=True)
     publish_pal()
 
@@ -508,7 +519,8 @@ def main():
     print(f'\n== {stage}', flush=True)
     {'sync': sync, 'patch': apply_patches, 'polyfills': polyfills,
      'build': lambda v: build(variants),
-     'upload': lambda v: upload(v, variants, args.altstore_only)}[stage](version)
+     'upload': lambda v: upload(v, variants, args.altstore_only,
+                                args.testflight_only)}[stage](version)
   if 'upload' in stages:
     print(f'\nStarted the release of Chrome {version}. Follow it with '
           '`gh run watch`.')
