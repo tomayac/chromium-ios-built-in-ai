@@ -124,6 +124,24 @@ def sign_ad_hoc(app, entitlements):
   run('codesign', '--verify', '--deep', '--strict', app)
 
 
+# App Store versions that Apple still has: a new version would replace them in
+# App Review, or cannot be created next to them.
+IN_REVIEW = ('WAITING_FOR_REVIEW', 'IN_REVIEW', 'PENDING_DEVELOPER_RELEASE',
+             'PROCESSING_FOR_DISTRIBUTION')
+
+
+def app_store_busy(bundle_id):
+  """The App Store version of the app that Apple is still reviewing, if any."""
+  asc = asc_provision.AppStoreConnect(ASC_KEY_ID, ASC_ISSUER_ID, os.path.expanduser(
+      f'~/.appstoreconnect/private_keys/AuthKey_{ASC_KEY_ID}.p8'))
+  apps = asc.get(f'/apps?filter[bundleId]={bundle_id}')['data']
+  for app in apps:
+    for version in asc.get(f'/apps/{app["id"]}/appStoreVersions?limit=10')['data']:
+      if version['attributes']['appVersionState'] in IN_REVIEW:
+        return version['attributes']['versionString']
+  return None
+
+
 def release_app(variant, app, chrome, tag, work, start):
   """Releases one app on AltStore Classic, then on TestFlight and the App
   Store, so App Review never holds up AltStore."""
@@ -144,10 +162,15 @@ def release_app(variant, app, chrome, tag, work, start):
   if start == 'testflight':
     override = ([] if not settings['config'] else
                 ['--config-override', os.path.join(TOOLS, settings['config'])])
+    busy = app_store_busy(settings['bundle_id'])
+    if busy:
+      print(f'App Review still has {busy} of {variant}, so this build goes to '
+            'TestFlight only, and the App Store gets a later one.', flush=True)
     run(os.path.join(TOOLS, 'testflight.py'), '--key-id', ASC_KEY_ID,
         '--issuer-id', ASC_ISSUER_ID, '--app', app,
         '--bundle-id', settings['bundle_id'], '--out', work,
-        '--notes', notes(chrome), '--release', '--app-store', *override)
+        '--notes', notes(chrome), '--release',
+        *([] if busy else ['--app-store']), *override)
   run('gh', 'release', 'delete-asset', tag, settings['asset'], '--yes',
       cwd=REPO)
 

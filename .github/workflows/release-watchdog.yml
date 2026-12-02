@@ -1,0 +1,28 @@
+# Copyright 2026 Google LLC
+# SPDX-License-Identifier: Apache-2.0
+#
+# Checks that the weekly release on the Mac went out, and opens an issue with
+# the command to run by hand when it didn't: the Mac may have been off.
+
+name: Release watchdog
+
+on:
+  schedule:
+    # Tuesdays, the morning after the Mac's Monday run.
+    - cron: '0 7 * * 2'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: write
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check the last release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 ios-tools/release_watchdog.py

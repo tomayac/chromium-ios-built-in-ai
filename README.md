@@ -457,6 +457,30 @@ The script fetches Chromium and its dependencies over public HTTPS, also where
 the global git config rewrites `googlesource.com` URLs to a remote that needs a
 login, and builds with the remote build service that `release.gn` turns on.
 
+## Weekly releases
+
+A launchd job on the Mac that builds the apps runs `ios-tools/auto_release.sh`
+every Monday at 06:00, and launchd catches up on a run the Mac slept through.
+The script sets up its own environment, so it also works pasted into any
+terminal, keeps the Mac awake while it builds, and logs to the SanDisk volume.
+It runs `catch_up.py`, which does nothing when no newer Chrome Stable is out. If
+it fails, it opens an issue with the end of the log and shows a notification.
+
+```sh
+ios-tools/install_weekly_release.sh            # Install or update the job.
+ios-tools/install_weekly_release.sh --remove   # Uninstall it.
+```
+
+The release workflow submits each app to the App Store unless App Review still
+has an earlier version of it: then that build goes to TestFlight only, and the
+App Store gets a later one.
+
+The Mac may be off on Monday, so `.github/workflows/release-watchdog.yml` checks
+every Tuesday whether `ios-tools/released.json` has the newest Chrome Stable
+that the Monday run should have released. If not, it opens an issue that
+mentions the owner, with the command to paste, and closes it again once the
+release is out.
+
 ## Updating the polyfills
 
 `bundle/update-chromium.sh` builds the polyfills from a
