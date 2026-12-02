@@ -4,7 +4,7 @@
 """Opens an issue when a Chrome release did not go out.
 
 The weekly launchd job on the Mac that builds the apps (`auto_release.sh`)
-runs on Mondays at 06:00. The release workflow records each release in
+runs on Mondays at 10:00. The release workflow records each release in
 `ios-tools/released.json`. This compares that with the newest Chrome for iOS
 Stable, and when the Mac's Monday run after that Stable came out should have
 released it by now, opens an issue that mentions the owner, with the command
@@ -25,10 +25,10 @@ REPO = 'tomayac/chromium-ios-built-in-ai'
 OWNER = 'tomayac'
 DASH = ('https://chromiumdash.appspot.com/fetch_releases'
         '?channel=Stable&platform=iOS&num=1')
-# The Mac's run starts Mondays at 06:00 in Europe, at 04:00 or 05:00 UTC, and
+# The Mac's run starts Mondays at 10:00 in Europe, at 08:00 or 09:00 UTC, and
 # a build and release take a few hours.
 RUN_WEEKDAY = 0
-RUN_HOUR_UTC = 5
+RUN_HOUR_UTC = 9
 GRACE = datetime.timedelta(hours=12)
 TITLE = 'Release Chrome {version}'
 COMMAND = '~/Documents/chromium-ios-built-in-ai/ios-tools/auto_release.sh'

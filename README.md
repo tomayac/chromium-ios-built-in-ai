@@ -460,7 +460,7 @@ login, and builds with the remote build service that `release.gn` turns on.
 ## Weekly releases
 
 A launchd job on the Mac that builds the apps runs `ios-tools/auto_release.sh`
-every Monday at 06:00, and launchd catches up on a run the Mac slept through.
+every Monday at 10:00, and launchd catches up on a run the Mac slept through.
 The script sets up its own environment, so it also works pasted into any
 terminal, keeps the Mac awake while it builds, and logs to the SanDisk volume.
 It runs `catch_up.py`, which does nothing when no newer Chrome Stable is out. If
@@ -473,7 +473,8 @@ ios-tools/install_weekly_release.sh --remove   # Uninstall it.
 
 The release workflow submits each app to the App Store unless App Review still
 has an earlier version of it: then that build goes to TestFlight only, and the
-App Store gets a later one.
+App Store gets a later one. A review still waiting after seven days gives way:
+the workflow cancels it and submits the newer version.
 
 The Mac may be off on Monday, so `.github/workflows/release-watchdog.yml` checks
 every Tuesday whether `ios-tools/released.json` has the newest Chrome Stable

@@ -2,7 +2,7 @@
 # Copyright 2026 Google LLC
 # SPDX-License-Identifier: Apache-2.0
 #
-# Installs the launchd job that runs `auto_release.sh` every Monday at 06:00.
+# Installs the launchd job that runs `auto_release.sh` every Monday at 10:00.
 # If the Mac sleeps then, launchd runs it once it wakes. If it is off, the
 # release watchdog workflow opens an issue instead.
 #
@@ -40,7 +40,7 @@ cat >"$PLIST" <<EOF
     <key>Weekday</key>
     <integer>1</integer>
     <key>Hour</key>
-    <integer>6</integer>
+    <integer>10</integer>
     <key>Minute</key>
     <integer>0</integer>
   </dict>
@@ -55,4 +55,4 @@ cat >"$PLIST" <<EOF
 EOF
 plutil -lint "$PLIST" >/dev/null
 launchctl bootstrap "$DOMAIN" "$PLIST"
-print "Installed $LABEL: $SCRIPT runs every Monday at 06:00."
+print "Installed $LABEL: $SCRIPT runs every Monday at 10:00."

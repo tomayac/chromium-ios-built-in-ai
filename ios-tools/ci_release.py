@@ -30,12 +30,14 @@ already got that far.
 
 import argparse
 import base64
+import datetime
 import json
 import os
 import plistlib
 import subprocess
 import sys
 import tempfile
+import time
 
 import asc_provision
 
@@ -128,18 +130,60 @@ def sign_ad_hoc(app, entitlements):
 # App Review, or cannot be created next to them.
 IN_REVIEW = ('WAITING_FOR_REVIEW', 'IN_REVIEW', 'PENDING_DEVELOPER_RELEASE',
              'PROCESSING_FOR_DISTRIBUTION')
+# A review that waits longer than this gives way to a newer version.
+STALE_REVIEW = datetime.timedelta(days=7)
 
 
-def app_store_busy(bundle_id):
-  """The App Store version of the app that Apple is still reviewing, if any."""
-  asc = asc_provision.AppStoreConnect(ASC_KEY_ID, ASC_ISSUER_ID, os.path.expanduser(
+def asc_client():
+  return asc_provision.AppStoreConnect(ASC_KEY_ID, ASC_ISSUER_ID, os.path.expanduser(
       f'~/.appstoreconnect/private_keys/AuthKey_{ASC_KEY_ID}.p8'))
-  apps = asc.get(f'/apps?filter[bundleId]={bundle_id}')['data']
-  for app in apps:
-    for version in asc.get(f'/apps/{app["id"]}/appStoreVersions?limit=10')['data']:
-      if version['attributes']['appVersionState'] in IN_REVIEW:
-        return version['attributes']['versionString']
+
+
+def app_store_busy(bundle_id, now=None):
+  """The App Store version of the app that Apple still has, if any.
+
+  A submission still waiting for review after `STALE_REVIEW` is cancelled
+  instead, so the newer version can take its place: that is rare, and the
+  newer Chrome may carry security fixes. Approved versions stay.
+  """
+  asc = asc_client()
+  now = now or datetime.datetime.now(datetime.timezone.utc)
+  for app in asc.get(f'/apps?filter[bundleId]={bundle_id}')['data']:
+    versions = asc.get(f'/apps/{app["id"]}/appStoreVersions?limit=10')['data']
+    busy = next((v['attributes']['versionString'] for v in versions
+                 if v['attributes']['appVersionState'] in IN_REVIEW), None)
+    if not busy:
+      continue
+    submissions = asc.get(f'/reviewSubmissions?filter[app]={app["id"]}'
+                          '&filter[platform]=IOS&limit=10')['data']
+    for submission in submissions:
+      attributes = submission['attributes']
+      if attributes['state'] not in ('WAITING_FOR_REVIEW', 'IN_REVIEW'):
+        continue
+      submitted = datetime.datetime.fromisoformat(
+          attributes['submittedDate'].replace('Z', '+00:00'))
+      if now - submitted < STALE_REVIEW:
+        return busy
+      print(f'{busy} has waited for App Review since {submitted:%Y-%m-%d}, '
+            'so the newer version takes its place.', flush=True)
+      cancel(asc, submission['id'])
+      return None
+    return busy
   return None
+
+
+def cancel(asc, submission):
+  """Takes a submission out of App Review, and waits until it is out."""
+  asc.request('PATCH', f'/reviewSubmissions/{submission}', {
+      'data': {'type': 'reviewSubmissions', 'id': submission,
+               'attributes': {'canceled': True}}})
+  for _ in range(40):
+    state = asc.get(f'/reviewSubmissions/{submission}')['data']['attributes'][
+        'state']
+    if state not in ('CANCELING', 'WAITING_FOR_REVIEW', 'IN_REVIEW'):
+      return
+    time.sleep(15)
+  sys.exit(f'Review submission {submission} did not cancel.')
 
 
 def release_app(variant, app, chrome, tag, work, start):
