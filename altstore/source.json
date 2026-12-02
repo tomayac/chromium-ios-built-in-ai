@@ -21,6 +21,15 @@
       ],
       "versions": [
         {
+          "version": "158.8127.86",
+          "buildVersion": "158.0.8127.86",
+          "date": "2026-12-02",
+          "localizedDescription": "Catches up with Chrome 158.0.8127.86.",
+          "downloadURL": "https://github.com/tomayac/chromium-ios-built-in-ai/releases/download/v158.0.8127.86/BuiltInAIBrowser-158.0.8127.86.ipa",
+          "size": 85922614,
+          "minOSVersion": "18.0"
+        },
+        {
           "version": "158.8127.35",
           "buildVersion": "158.0.8127.35",
           "date": "2026-11-23",
