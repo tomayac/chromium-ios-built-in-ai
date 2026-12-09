@@ -35,6 +35,31 @@ export default defineConfig({
   },
   plugins: [
     {
+      // The browser always provides the native bridge, so the SemanticEmbedder
+      // polyfill never spawns its Transformers.js worker. Leave the worker out,
+      // which would otherwise be built as a 70 MB asset.
+      name: 'no-embedder-worker',
+      enforce: 'pre',
+      transform(code, id) {
+        if (!id.endsWith('/semantic-embedder-api-polyfill.js')) {
+          return null;
+        }
+        const spawn =
+          /new Worker\(\s*new URL\('\.\/semantic-embedder-worker\.js', import\.meta\.url\),\s*\{ type: 'module' \},?\s*\)/;
+        if (!spawn.test(code)) {
+          this.error(
+            'The SemanticEmbedder polyfill no longer spawns its worker as ' +
+              'this plugin expects. Update the plugin.',
+          );
+        }
+        return code.replace(
+          spawn,
+          "(() => { throw new DOMException('SemanticEmbedder needs the " +
+            "browser\\'s native bridge.', 'NotSupportedError'); })()",
+        );
+      },
+    },
+    {
       name: 'native-backend-only',
       enforce: 'pre',
       resolveId(source, importer) {

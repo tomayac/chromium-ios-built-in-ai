@@ -40,6 +40,9 @@
       .fail {
         color: var(--fail);
       }
+      button {
+        font: inherit;
+      }
     </style>
   </head>
   <body>
@@ -62,6 +65,7 @@
         'Rewriter',
         'Translator',
         'LanguageDetector',
+        'SemanticEmbedder',
       ];
       document.querySelector('#present').textContent =
         'Present: ' + names.filter((name) => name in self).join(', ');
@@ -158,6 +162,85 @@
           return `${top.detectedLanguage} ${top.confidence.toFixed(2)}`;
         },
         /^de /,
+      );
+
+      // SemanticEmbedder: the vectors of the inputs that desktop Chromium
+      // embedded, compared with its vectors by cosine similarity. They match
+      // when both run Chrome's AI Embeddings component.
+      const embeddingSpace = 'embeddinggemma-300m';
+      await check(
+        'SemanticEmbedder params',
+        async () =>
+          (await SemanticEmbedder.params()).supportedSpaces
+            .map((space) => space.embeddingSpace)
+            .join(', '),
+        /^embeddinggemma-300m$/,
+      );
+      const cosine = (a, b) => {
+        let dot = 0;
+        let normA = 0;
+        let normB = 0;
+        for (let i = 0; i < a.length; i++) {
+          dot += a[i] * b[i];
+          normA += a[i] * a[i];
+          normB += b[i] * b[i];
+        }
+        return dot / Math.sqrt(normA * normB);
+      };
+      // Creating the embedder downloads the model the first time, which needs
+      // a tap.
+      const createEmbedder = async () => {
+        const availability = await SemanticEmbedder.availability({
+          embeddingSpace,
+        });
+        if (availability === 'unavailable') {
+          throw new DOMException('SemanticEmbedder is unavailable.');
+        }
+        const monitor = (target) => {
+          target.addEventListener('downloadprogress', (event) => {
+            button.textContent = `Downloading the model: ${Math.round(
+              event.loaded * 100,
+            )}%`;
+          });
+        };
+        if (availability === 'available') {
+          return SemanticEmbedder.create({ embeddingSpace });
+        }
+        const button = document.createElement('button');
+        button.textContent = 'Download the embedding model (223 MB)';
+        const tr = results.insertRow();
+        tr.insertCell().textContent = 'SemanticEmbedder';
+        tr.insertCell().append(button);
+        await new Promise((resolve) =>
+          button.addEventListener('click', resolve, { once: true }),
+        );
+        button.disabled = true;
+        try {
+          return await SemanticEmbedder.create({ embeddingSpace, monitor });
+        } finally {
+          tr.remove();
+        }
+      };
+      await check(
+        'SemanticEmbedder',
+        async () => {
+          const reference = await (
+            await fetch('embedder-reference.json')
+          ).json();
+          const embedder = await createEmbedder();
+          let lowest = 1;
+          for (const { input, taskType, values } of reference.results) {
+            const { embeddings } = await embedder.embed(
+              input,
+              taskType ? { taskType } : {},
+            );
+            lowest = Math.min(lowest, cosine(embeddings[0].values, values));
+          }
+          return `${reference.results.length} inputs, lowest cosine similarity ${lowest.toFixed(
+            5,
+          )} to ${reference.source} (match from 0.99)`;
+        },
+        /similarity (0\.99|1\.0)/,
       );
       document.title = 'Built-in AI APIs Check: done';
     </script>

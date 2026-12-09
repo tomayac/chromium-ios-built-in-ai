@@ -62,9 +62,16 @@ VARIANTS = {
 }
 CHROMIUM_URL = 'https://chromium.googlesource.com/chromium/src.git'
 WEB_AI_DEMOS_URL = 'https://github.com/GoogleChromeLabs/web-ai-demos.git'
-# The native backend of the Prompt API polyfill, which is not upstream yet.
-NATIVE_BACKEND_URL = 'https://github.com/tomayac/web-ai-demos.git'
-NATIVE_BACKEND_BRANCH = 'prompt-api-polyfill-native-backend'  # PR #558
+# Polyfill changes the bundle needs before they land in web-ai-demos: the
+# branch of each in this fork, and a file that exists once it has landed.
+POLYFILL_FORK_URL = 'https://github.com/tomayac/web-ai-demos.git'
+POLYFILL_BRANCHES = [
+    # PR #558, landed.
+    ('prompt-api-polyfill-native-backend',
+     'prompt-api-polyfill/backends/native.js'),
+    ('semantic-embedder-native-backend',
+     'built-in-ai-task-apis-polyfills/semantic-embedder-native.js'),
+]
 
 
 # App Store Connect: the API key, which stays in
@@ -286,7 +293,8 @@ def write_patches(version):
 def polyfills(version):
   """Rebuilds the polyfill bundle from the newest web-ai-demos.
 
-  That is web-ai-demos `main`, with the native backend's commits on top.
+  That is web-ai-demos `main`, with the commits of `POLYFILL_BRANCHES` that
+  have not landed on top.
   """
   demos = os.path.join(RELEASE_ROOT, 'web-ai-demos')
   if not os.path.exists(demos):
@@ -294,20 +302,22 @@ def polyfills(version):
     # commits.
     run('git', 'clone', '--filter=blob:none', '--no-checkout', WEB_AI_DEMOS_URL,
         demos)
-    git('remote', 'add', 'backend', NATIVE_BACKEND_URL, cwd=demos)
+    git('remote', 'add', 'backend', POLYFILL_FORK_URL, cwd=demos)
   git('fetch', 'origin', 'main', cwd=demos)
   git('checkout', '--force', '-B', 'release', 'origin/main', cwd=demos)
-  landed = git('cat-file', '-e', 'origin/main:prompt-api-polyfill/backends/native.js',
-               cwd=demos, check=False).returncode == 0
-  if not landed:
-    git('fetch', 'backend', NATIVE_BACKEND_BRANCH, cwd=demos)
-    result = run('git', 'cherry-pick',
-                 f'origin/main..backend/{NATIVE_BACKEND_BRANCH}', cwd=demos,
-                 check=False)
+  for branch, landed_file in POLYFILL_BRANCHES:
+    landed = git('cat-file', '-e', f'origin/main:{landed_file}', cwd=demos,
+                 check=False).returncode == 0
+    if landed:
+      continue
+    git('fetch', 'backend', branch, cwd=demos)
+    result = run('git', 'cherry-pick', f'origin/main..backend/{branch}',
+                 cwd=demos, check=False)
     if result.returncode:
-      sys.exit(f'The native backend does not apply onto web-ai-demos main. Update '
-               f'{NATIVE_BACKEND_BRANCH} in {NATIVE_BACKEND_URL} to apply onto '
-               'it, and run this again with `--from polyfills`.')
+      run('git', 'cherry-pick', '--abort', cwd=demos, check=False)
+      sys.exit(f'{branch} does not apply onto web-ai-demos main. Update it in '
+               f'{POLYFILL_FORK_URL} to apply onto it, and run this again with '
+               '`--from polyfills`.')
   bundle = os.path.join(REPO, 'bundle')
   run('npm', 'ci', '--silent', cwd=bundle)
   run(os.path.join(bundle, 'update-chromium.sh'), RELEASE_SRC,
