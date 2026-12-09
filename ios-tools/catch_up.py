@@ -406,6 +406,25 @@ def upload_asset(tag, path, attempts=4):
     time.sleep(30)
 
 
+def set_respin(variants, respin):
+  """Gives a rebuild of a released Chrome version a build number of its own.
+
+  AltStore offers an update only for a new version or build number, and both
+  come from Chrome's version. Respin 1 of Chrome 159.0.8154.57 is build
+  159.0.8154.57.1. TestFlight and the App Store number builds themselves.
+  """
+  for variant in variants:
+    path = os.path.join(app_path(variant), 'Info.plist')
+    with open(path, 'rb') as f:
+      raw = f.read()
+    info = plistlib.loads(raw)
+    chrome = '.'.join(info['CFBundleVersion'].split('.')[:4])
+    info['CFBundleVersion'] = f'{chrome}.{respin}'
+    with open(path, 'wb') as f:
+      plistlib.dump(info, f, fmt=plistlib.FMT_BINARY
+                    if raw.startswith(b'bplist') else plistlib.FMT_XML)
+
+
 def upload(version, variants, altstore_only=False, testflight_only=False):
   """Hands the builds to the release workflow.
 
@@ -497,6 +516,10 @@ def main():
   parser.add_argument('--altstore-only', action='store_true',
                       help='release on AltStore Classic only, without '
                       'TestFlight and the App Store')
+  parser.add_argument('--respin', type=int, metavar='N',
+                      help='release a rebuild of a released Chrome version as '
+                      'its Nth respin, with a build number of its own (with '
+                      '--force)')
   parser.add_argument('--testflight-only', action='store_true',
                       help='upload to TestFlight for internal testers and '
                       'release nothing, for example to try a fix on the '
@@ -529,8 +552,10 @@ def main():
     print(f'\n== {stage}', flush=True)
     {'sync': sync, 'patch': apply_patches, 'polyfills': polyfills,
      'build': lambda v: build(variants),
-     'upload': lambda v: upload(v, variants, args.altstore_only,
-                                args.testflight_only)}[stage](version)
+     'upload': lambda v: (set_respin(variants, args.respin) if args.respin
+                         else None,
+                         upload(v, variants, args.altstore_only,
+                                args.testflight_only))}[stage](version)
   if 'upload' in stages:
     print(f'\nStarted the release of Chrome {version}. Follow it with '
           '`gh run watch`.')
