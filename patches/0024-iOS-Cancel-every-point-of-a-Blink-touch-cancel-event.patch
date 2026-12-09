@@ -1,0 +1,35 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Thomas Steiner <tomac@chromium.org>
+Date: Wed, 9 Dec 2026 13:04:30 +0100
+Subject: [PATCH] [iOS] Cancel every point of a Blink touch cancel event
+
+UIKit cancels a touch that a gesture recognizer takes over, such as a
+scroll, while the touch is still in its moved phase. The cancel event then
+carried a moved point, and other active touches as stationary points, and
+MotionEventWeb, which requires every point of a cancel event to be
+cancelled, crashed the app since its check became fatal in M152.
+---
+ components/input/web_input_event_builders_ios.mm | 10 ++++++++++
+ 1 file changed, 10 insertions(+)
+
+diff --git a/components/input/web_input_event_builders_ios.mm b/components/input/web_input_event_builders_ios.mm
+index e5a3f93ced11a..1fe12e531ea64 100644
+--- a/components/input/web_input_event_builders_ios.mm
++++ b/components/input/web_input_event_builders_ios.mm
+@@ -358,6 +358,16 @@ bool IsSystemKeyEvent(const blink::WebKeyboardEvent& event) {
+   }
+   result.touches_length = touch_index;
+   DCHECK_GT(result.touches_length, 0U);
++  if (type == blink::WebInputEvent::Type::kTouchCancel) {
++    // A cancel event cancels all of its points, as MotionEventWeb requires.
++    // UIKit cancels a touch that a gesture recognizer takes over while the
++    // touch is still in its moved or stationary phase, which would otherwise
++    // set those states.
++    for (size_t i = 0; i < result.touches_length; ++i) {
++      UNSAFE_TODO(result.touches[i]).state =
++          blink::WebTouchPoint::State::kStateCancelled;
++    }
++  }
+ 
+   return result;
+ }
