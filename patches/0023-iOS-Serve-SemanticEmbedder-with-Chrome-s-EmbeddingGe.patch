@@ -1,0 +1,1502 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Thomas Steiner <tomac@chromium.org>
+Date: Wed, 9 Dec 2026 11:37:21 +0100
+Subject: [PATCH] [iOS] Serve SemanticEmbedder with Chrome's EmbeddingGemma
+
+Both builds serve `SemanticEmbedder` with the model and code of desktop
+Chrome: Chrome's AI Embeddings component (EmbeddingGemma 300M), which the
+iOS component updater downloads on demand, run by the passage embeddings
+service and its controller in the app's process. The availability, task
+type prompts, crash limit, and download progress follow desktop's
+AIManager and AISemanticEmbedderServiceLauncher, so vectors are in
+desktop Chrome's embedding space.
+
+The Blink build turns on `AIEmbeddingsAPI` and serves
+`blink::mojom::AISemanticEmbedder`. The WebKit build answers the
+`embedder.*` commands of the SemanticEmbedder polyfill's native backend,
+and the bridge now hands its events to every polyfill that listens.
+---
+ ios/chrome/browser/built_in_ai/model/BUILD.gn |   4 +
+ ios/chrome/browser/built_in_ai/model/DEPS     |   6 +
+ .../browser/built_in_ai/model/blink/BUILD.gn  |   1 +
+ .../browser/built_in_ai/model/blink/DEPS      |   1 +
+ .../model/blink/built_in_ai_manager.mm        | 163 +++++++++-
+ .../model/built_in_ai_embedder_bridge.h       |  79 +++++
+ .../model/built_in_ai_embedder_bridge.mm      | 272 ++++++++++++++++
+ .../model/built_in_ai_java_script_feature.mm  |  14 +
+ .../model/built_in_ai_tab_helper.mm           |   3 +
+ .../built_in_ai/model/embedder/BUILD.gn       |  29 ++
+ .../browser/built_in_ai/model/embedder/DEPS   |  12 +
+ .../model/embedder/ai_embeddings_component.h  |  49 +++
+ .../model/embedder/ai_embeddings_component.mm | 120 +++++++
+ .../embedder/semantic_embedder_service.h      | 155 +++++++++
+ .../embedder/semantic_embedder_service.mm     | 302 ++++++++++++++++++
+ .../model/resources/built_in_ai_bridge.ts     |  16 +-
+ 16 files changed, 1211 insertions(+), 15 deletions(-)
+ create mode 100644 ios/chrome/browser/built_in_ai/model/DEPS
+ create mode 100644 ios/chrome/browser/built_in_ai/model/built_in_ai_embedder_bridge.h
+ create mode 100644 ios/chrome/browser/built_in_ai/model/built_in_ai_embedder_bridge.mm
+ create mode 100644 ios/chrome/browser/built_in_ai/model/embedder/BUILD.gn
+ create mode 100644 ios/chrome/browser/built_in_ai/model/embedder/DEPS
+ create mode 100644 ios/chrome/browser/built_in_ai/model/embedder/ai_embeddings_component.h
+ create mode 100644 ios/chrome/browser/built_in_ai/model/embedder/ai_embeddings_component.mm
+ create mode 100644 ios/chrome/browser/built_in_ai/model/embedder/semantic_embedder_service.h
+ create mode 100644 ios/chrome/browser/built_in_ai/model/embedder/semantic_embedder_service.mm
+
+diff --git a/ios/chrome/browser/built_in_ai/model/BUILD.gn b/ios/chrome/browser/built_in_ai/model/BUILD.gn
+index f73e1ac000cfc..52aed40d33129 100644
+--- a/ios/chrome/browser/built_in_ai/model/BUILD.gn
++++ b/ios/chrome/browser/built_in_ai/model/BUILD.gn
+@@ -17,6 +17,8 @@ source_set("features") {
+ 
+ source_set("model") {
+   sources = [
++    "built_in_ai_embedder_bridge.h",
++    "built_in_ai_embedder_bridge.mm",
+     "built_in_ai_java_script_feature.h",
+     "built_in_ai_java_script_feature.mm",
+     "built_in_ai_tab_helper.h",
+@@ -27,6 +29,8 @@ source_set("model") {
+     ":engine_swift",
+     ":polyfills_js",
+     "//base",
++    "//components/passage_embeddings/core",
++    "//ios/chrome/browser/built_in_ai/model/embedder",
+     "//ios/web/public",
+     "//ios/web/public/js_messaging",
+   ]
+diff --git a/ios/chrome/browser/built_in_ai/model/DEPS b/ios/chrome/browser/built_in_ai/model/DEPS
+new file mode 100644
+index 0000000000000..66032414629a0
+--- /dev/null
++++ b/ios/chrome/browser/built_in_ai/model/DEPS
+@@ -0,0 +1,6 @@
++include_rules = [
++  # keep-sorted start
++  "+components/passage_embeddings/core",
++  "+services/on_device_model/public/mojom",
++  # keep-sorted end
++]
+diff --git a/ios/chrome/browser/built_in_ai/model/blink/BUILD.gn b/ios/chrome/browser/built_in_ai/model/blink/BUILD.gn
+index 3db65610fadca..9003195f423d0 100644
+--- a/ios/chrome/browser/built_in_ai/model/blink/BUILD.gn
++++ b/ios/chrome/browser/built_in_ai/model/blink/BUILD.gn
+@@ -33,6 +33,7 @@ source_set("blink") {
+     "//components/language_detection/content/common",
+     "//components/language_detection/core/browser:language_detection_model_service",
+     "//ios/chrome/browser/built_in_ai/model:engine_swift",
++    "//ios/chrome/browser/built_in_ai/model/embedder",
+     "//mojo/public/cpp/bindings",
+     "//services/on_device_model/public/mojom",
+     "//skia",
+diff --git a/ios/chrome/browser/built_in_ai/model/blink/DEPS b/ios/chrome/browser/built_in_ai/model/blink/DEPS
+index baca2f7a44607..96bda559dc562 100644
+--- a/ios/chrome/browser/built_in_ai/model/blink/DEPS
++++ b/ios/chrome/browser/built_in_ai/model/blink/DEPS
+@@ -3,6 +3,7 @@ include_rules = [
+   "+components/language_detection/content/browser",
+   "+components/language_detection/content/common",
+   "+components/language_detection/core/browser",
++  "+components/passage_embeddings/core",
+   "+services/on_device_model/public/mojom",
+   "+third_party/blink/public/mojom/ai",
+   "+third_party/blink/public/mojom/on_device_translation",
+diff --git a/ios/chrome/browser/built_in_ai/model/blink/built_in_ai_manager.mm b/ios/chrome/browser/built_in_ai/model/blink/built_in_ai_manager.mm
+index 12940d252551c..29cf533a239e4 100644
+--- a/ios/chrome/browser/built_in_ai/model/blink/built_in_ai_manager.mm
++++ b/ios/chrome/browser/built_in_ai/model/blink/built_in_ai_manager.mm
+@@ -31,6 +31,9 @@
+ #import "base/task/sequenced_task_runner.h"
+ #import "ios/chrome/browser/built_in_ai/model/blink/engine_client.h"
+ #import "ios/chrome/browser/built_in_ai/model/blink/prompt_task.h"
++#import "ios/chrome/browser/built_in_ai/model/embedder/semantic_embedder_service.h"
++#import "mojo/public/cpp/bindings/callback_helpers.h"
++#import "mojo/public/cpp/bindings/message.h"
+ #import "mojo/public/cpp/bindings/receiver_set.h"
+ #import "mojo/public/cpp/bindings/remote.h"
+ #import "mojo/public/cpp/bindings/remote_set.h"
+@@ -455,6 +458,93 @@ void TextAvailability(
+   return base::StrCat({Name(a), "|", Name(b), "|", Name(c)});
+ }
+ 
++// Serves `SemanticEmbedder` with the shared SemanticEmbedderService, as
++// AISemanticEmbedder does on desktop (//chrome/browser/ai/ai_semantic_embedder.cc).
++class SemanticEmbedder : public blink::mojom::AISemanticEmbedder {
++ public:
++  SemanticEmbedder() = default;
++  SemanticEmbedder(const SemanticEmbedder&) = delete;
++  SemanticEmbedder& operator=(const SemanticEmbedder&) = delete;
++  ~SemanticEmbedder() override = default;
++
++  // blink::mojom::AISemanticEmbedder:
++  void Embed(uint64_t request_id,
++             const std::vector<std::string>& inputs,
++             blink::mojom::AISemanticEmbedderEmbedOptionsPtr options,
++             EmbedCallback callback) override {
++    if (inputs.empty()) {
++      mojo::ReportBadMessage("Invalid empty inputs");
++      return;
++    }
++    if (jobs_.contains(request_id)) {
++      mojo::ReportBadMessage("Duplicate embed request id");
++      return;
++    }
++    if (!SemanticEmbedderService::Get().AllowedToLaunch()) {
++      std::move(callback).Run(nullptr);
++      return;
++    }
++    // Keeps the id taken until the reply, even if CancelEmbed() drops the job.
++    jobs_.emplace(request_id, std::nullopt);
++    jobs_[request_id] = SemanticEmbedderService::Get().Embed(
++        inputs, TaskType(options), passage_embeddings::PassagePriority::kUserInitiated,
++        base::BindOnce(&SemanticEmbedder::OnEmbedded,
++                       weak_ptr_factory_.GetWeakPtr(), request_id,
++                       mojo::WrapCallbackWithDefaultInvokeIfNotRun(
++                           std::move(callback), nullptr)));
++  }
++
++  void CancelEmbed(uint64_t request_id) override {
++    // Destroying the job cancels the request if it has not started; it then
++    // replies null.
++    if (auto it = jobs_.find(request_id); it != jobs_.end()) {
++      it->second.reset();
++    }
++  }
++
++ private:
++  static EmbedderTaskType TaskType(
++      const blink::mojom::AISemanticEmbedderEmbedOptionsPtr& options) {
++    if (!options || !options->task_type.has_value()) {
++      return EmbedderTaskType::kNone;
++    }
++    switch (options->task_type.value()) {
++      case blink::mojom::AISemanticEmbedderTaskType::kSemanticSimilarity:
++        return EmbedderTaskType::kSemanticSimilarity;
++      case blink::mojom::AISemanticEmbedderTaskType::kClustering:
++        return EmbedderTaskType::kClustering;
++      case blink::mojom::AISemanticEmbedderTaskType::kClassification:
++        return EmbedderTaskType::kClassification;
++      case blink::mojom::AISemanticEmbedderTaskType::kRetrievalQuery:
++        return EmbedderTaskType::kRetrievalQuery;
++      case blink::mojom::AISemanticEmbedderTaskType::kRetrievalDocument:
++        return EmbedderTaskType::kRetrievalDocument;
++    }
++    return EmbedderTaskType::kNone;
++  }
++
++  void OnEmbedded(uint64_t request_id,
++                  EmbedCallback callback,
++                  std::optional<std::vector<std::vector<float>>> embeddings) {
++    jobs_.erase(request_id);
++    if (!embeddings) {
++      std::move(callback).Run(nullptr);
++      return;
++    }
++    auto result = blink::mojom::SemanticEmbedderResult::New();
++    result->embeddings.reserve(embeddings->size());
++    for (std::vector<float>& values : *embeddings) {
++      auto embedding = blink::mojom::ContentEmbedding::New();
++      embedding->values = std::move(values);
++      result->embeddings.push_back(std::move(embedding));
++    }
++    std::move(callback).Run(std::move(result));
++  }
++
++  std::map<uint64_t, std::optional<passage_embeddings::Embedder::Job>> jobs_;
++  base::WeakPtrFactory<SemanticEmbedder> weak_ptr_factory_{this};
++};
++
+ class BuiltInAIManagerImpl;
+ 
+ // One `LanguageModel` session. Blink sends its prompts one turn at a time and
+@@ -704,28 +794,65 @@ void CreateProofreader(
+             nullptr);
+   }
+ 
++  // As desktop Chrome's AIManager, in //chrome/browser/ai/ai_manager.cc.
+   void CanCreateSemanticEmbedder(
+       blink::mojom::AISemanticEmbedderCreateOptionsPtr options,
+       CanCreateSemanticEmbedderCallback callback) override {
+-    std::move(callback).Run(
+-        ModelAvailabilityCheckResult::kUnavailableFeatureNotEnabled);
++    switch (SemanticEmbedderService::Get().GetAvailability(
++        options->embedding_space)) {
++      case EmbedderAvailability::kAvailable:
++        std::move(callback).Run(ModelAvailabilityCheckResult::kAvailable);
++        return;
++      case EmbedderAvailability::kDownloadable:
++        std::move(callback).Run(ModelAvailabilityCheckResult::kDownloadable);
++        return;
++      case EmbedderAvailability::kUnsupportedEmbeddingSpace:
++        std::move(callback).Run(
++            ModelAvailabilityCheckResult::kUnavailableUnsupportedEmbeddingSpace);
++        return;
++      case EmbedderAvailability::kTooManyRecentCrashes:
++        std::move(callback).Run(
++            ModelAvailabilityCheckResult::kUnavailableTooManyRecentCrashes);
++        return;
++    }
+   }
++
+   void CreateSemanticEmbedder(
+       mojo::PendingRemote<blink::mojom::AIManagerCreateSemanticEmbedderClient>
+           client,
+       blink::mojom::AISemanticEmbedderCreateOptionsPtr options,
+       mojo::PendingRemote<on_device_model::mojom::DownloadObserver> monitor)
+       override {
+-    mojo::Remote<blink::mojom::AIManagerCreateSemanticEmbedderClient>(
+-        std::move(client))
+-        ->OnError(
+-            blink::mojom::AIManagerCreateClientError::kUnableToCreateSession);
++    SemanticEmbedderService& service = SemanticEmbedderService::Get();
++    if (service.GetAvailability(options->embedding_space) ==
++        EmbedderAvailability::kUnsupportedEmbeddingSpace) {
++      receivers_.ReportBadMessage("Unsupported embedding space");
++      return;
++    }
++    if (!service.AllowedToLaunch()) {
++      mojo::Remote<blink::mojom::AIManagerCreateSemanticEmbedderClient>(
++          std::move(client))
++          ->OnError(
++              blink::mojom::AIManagerCreateClientError::kUnableToCreateSession);
++      return;
++    }
++    if (monitor) {
++      service.AddDownloadObserver(std::move(monitor));
++    }
++    service.WaitForModelAvailable(
++        base::BindOnce(&BuiltInAIManagerImpl::OnSemanticEmbedderModelReady,
++                       base::Unretained(this), std::move(client)));
+   }
+ 
+-  // No embedding space is served on iOS, which tells pages the API is off.
+   void GetSupportedEmbeddingSpaces(
+       GetSupportedEmbeddingSpacesCallback callback) override {
+-    std::move(callback).Run({});
++    std::vector<blink::mojom::AISemanticEmbedderSpaceInfoPtr> spaces;
++    for (const std::string& space :
++         SemanticEmbedderService::SupportedEmbeddingSpaces()) {
++      spaces.push_back(
++          blink::mojom::AISemanticEmbedderSpaceInfo::New(space, std::nullopt));
++    }
++    std::move(callback).Run(std::move(spaces));
+   }
+ 
+   void CanCreateDecisionModel(
+@@ -751,12 +878,30 @@ void CreateDecisionModel(
+   friend class base::NoDestructor<BuiltInAIManagerImpl>;
+   BuiltInAIManagerImpl() = default;
+ 
++  void OnSemanticEmbedderModelReady(
++      mojo::PendingRemote<blink::mojom::AIManagerCreateSemanticEmbedderClient>
++          client,
++      bool available) {
++    mojo::Remote<blink::mojom::AIManagerCreateSemanticEmbedderClient> remote(
++        std::move(client));
++    if (!available || !SemanticEmbedderService::Get().AllowedToLaunch()) {
++      remote->OnError(
++          blink::mojom::AIManagerCreateClientError::kUnableToCreateSession);
++      return;
++    }
++    mojo::PendingRemote<blink::mojom::AISemanticEmbedder> embedder;
++    embedders_.Add(std::make_unique<SemanticEmbedder>(),
++                   embedder.InitWithNewPipeAndPassReceiver());
++    remote->OnResult(std::move(embedder));
++  }
++
+   EngineClient engine_;
+   mojo::ReceiverSet<blink::mojom::AIManager> receivers_;
+   mojo::UniqueReceiverSet<blink::mojom::AILanguageModel> models_;
+   mojo::UniqueReceiverSet<blink::mojom::AISummarizer> summarizers_;
+   mojo::UniqueReceiverSet<blink::mojom::AIWriter> writers_;
+   mojo::UniqueReceiverSet<blink::mojom::AIRewriter> rewriters_;
++  mojo::UniqueReceiverSet<blink::mojom::AISemanticEmbedder> embedders_;
+   // Models whose engine session is being created.
+   std::vector<std::unique_ptr<LanguageModel>> pending_;
+ };
+@@ -1056,7 +1201,7 @@ void AppendBlinkFeatures(base::CommandLine& command_line) {
+   constexpr char kSwitch[] = "enable-blink-features";
+   constexpr char kFeatures[] =
+       "AIPromptAPI,AIPromptAPIMultimodalInput,AISummarizationAPI,AIWriterAPI,"
+-      "AIRewriterAPI,TranslationAPI,LanguageDetectionAPI";
++      "AIRewriterAPI,TranslationAPI,LanguageDetectionAPI,AIEmbeddingsAPI";
+   std::string value = command_line.GetSwitchValueASCII(kSwitch);
+   command_line.AppendSwitchASCII(
+       kSwitch, value.empty() ? kFeatures : base::StrCat({value, ",", kFeatures}));
+diff --git a/ios/chrome/browser/built_in_ai/model/built_in_ai_embedder_bridge.h b/ios/chrome/browser/built_in_ai/model/built_in_ai_embedder_bridge.h
+new file mode 100644
+index 0000000000000..f08199ab109ff
+--- /dev/null
++++ b/ios/chrome/browser/built_in_ai/model/built_in_ai_embedder_bridge.h
+@@ -0,0 +1,79 @@
++// Copyright 2026 The Chromium Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#ifndef IOS_CHROME_BROWSER_BUILT_IN_AI_MODEL_BUILT_IN_AI_EMBEDDER_BRIDGE_H_
++#define IOS_CHROME_BROWSER_BUILT_IN_AI_MODEL_BUILT_IN_AI_EMBEDDER_BRIDGE_H_
++
++#include <map>
++#include <optional>
++#include <string>
++#include <utility>
++
++#include "base/functional/callback.h"
++#include "base/memory/weak_ptr.h"
++#include "base/no_destructor.h"
++#include "base/values.h"
++#include "components/passage_embeddings/core/passage_embeddings_types.h"
++
++// Answers the SemanticEmbedder polyfill's native bridge messages in the WebKit
++// build, from the same SemanticEmbedderService that serves the Blink build.
++// The messages are `{id, cmd, ...}` with these commands:
++//
++//   embedder.params                       -> {supportedSpaces}
++//   embedder.availability {embeddingSpace} -> "available" | "downloadable" |
++//                                             "unavailable"
++//   embedder.create {embeddingSpace}       -> true, after `progress` events
++//                                             while the model downloads
++//   embedder.embed {inputs, taskType}      -> [[number]], one per input
++//   embedder.cancel {target}               -> true; `target` names an embed
++//
++// and the answers are the events of the other built-in AI commands:
++// `{id, type: "progress", loaded}`, `{id, type: "result", value}`, or
++// `{id, type: "error", name, message}`. Lives on the main thread.
++class BuiltInAIEmbedderBridge {
++ public:
++  // Sends an event, serialized as JSON, to the page that sent the command.
++  using Emit = base::RepeatingCallback<void(const std::string&)>;
++
++  static BuiltInAIEmbedderBridge& Get();
++
++  BuiltInAIEmbedderBridge(const BuiltInAIEmbedderBridge&) = delete;
++  BuiltInAIEmbedderBridge& operator=(const BuiltInAIEmbedderBridge&) = delete;
++
++  // Whether `cmd` is one of the commands above.
++  static bool Handles(const std::string& cmd);
++
++  // Handles `message`, a command from `client`, a frame.
++  void HandleMessage(const base::DictValue& message,
++                     const std::string& client,
++                     Emit emit);
++
++  // Cancels the requests of `client`, whose frame went away.
++  void ReleaseClient(const std::string& client);
++
++ private:
++  friend class base::NoDestructor<BuiltInAIEmbedderBridge>;
++
++  BuiltInAIEmbedderBridge();
++  ~BuiltInAIEmbedderBridge();
++
++  void Create(const std::string& id,
++              const std::string& embedding_space,
++              Emit emit);
++  void Embed(const std::string& id,
++             const std::string& client,
++             const base::DictValue& message,
++             Emit emit);
++  void OnEmbedded(std::pair<std::string, std::string> key,
++                  Emit emit,
++                  std::optional<std::vector<std::vector<float>>> embeddings);
++
++  // Running embed requests by client and id, to cancel them.
++  std::map<std::pair<std::string, std::string>,
++           std::optional<passage_embeddings::Embedder::Job>>
++      jobs_;
++  base::WeakPtrFactory<BuiltInAIEmbedderBridge> weak_ptr_factory_{this};
++};
++
++#endif  // IOS_CHROME_BROWSER_BUILT_IN_AI_MODEL_BUILT_IN_AI_EMBEDDER_BRIDGE_H_
+diff --git a/ios/chrome/browser/built_in_ai/model/built_in_ai_embedder_bridge.mm b/ios/chrome/browser/built_in_ai/model/built_in_ai_embedder_bridge.mm
+new file mode 100644
+index 0000000000000..7f2f51b18050a
+--- /dev/null
++++ b/ios/chrome/browser/built_in_ai/model/built_in_ai_embedder_bridge.mm
+@@ -0,0 +1,272 @@
++// Copyright 2026 The Chromium Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#import "ios/chrome/browser/built_in_ai/model/built_in_ai_embedder_bridge.h"
++
++#import <memory>
++#import <vector>
++
++#import "base/functional/bind.h"
++#import "base/json/json_writer.h"
++#import "base/strings/string_util.h"
++#import "ios/chrome/browser/built_in_ai/model/embedder/semantic_embedder_service.h"
++#import "mojo/public/cpp/bindings/pending_remote.h"
++#import "mojo/public/cpp/bindings/self_owned_receiver.h"
++#import "services/on_device_model/public/mojom/download_observer.mojom.h"
++
++using built_in_ai::EmbedderAvailability;
++using built_in_ai::EmbedderTaskType;
++using built_in_ai::SemanticEmbedderService;
++
++namespace {
++
++constexpr char kCommandPrefix[] = "embedder.";
++constexpr char kUnableToCreate[] = "The embedder could not be created.";
++
++void Send(const BuiltInAIEmbedderBridge::Emit& emit, base::DictValue event) {
++  std::optional<std::string> json = base::WriteJson(event);
++  if (json) {
++    emit.Run(*json);
++  }
++}
++
++void SendResult(const BuiltInAIEmbedderBridge::Emit& emit,
++                const std::string& id,
++                base::Value value) {
++  Send(emit, base::DictValue()
++                 .Set("id", id)
++                 .Set("type", "result")
++                 .Set("value", std::move(value)));
++}
++
++void SendError(const BuiltInAIEmbedderBridge::Emit& emit,
++               const std::string& id,
++               const std::string& name,
++               const std::string& message) {
++  Send(emit, base::DictValue()
++                 .Set("id", id)
++                 .Set("type", "error")
++                 .Set("name", name)
++                 .Set("message", message));
++}
++
++// Turns the model's download progress into `progress` events of `id`.
++class ProgressRelay : public on_device_model::mojom::DownloadObserver {
++ public:
++  ProgressRelay(std::string id, BuiltInAIEmbedderBridge::Emit emit)
++      : id_(std::move(id)), emit_(std::move(emit)) {}
++
++  // on_device_model::mojom::DownloadObserver:
++  void OnDownloadProgressUpdate(uint64_t downloaded_bytes,
++                                uint64_t total_bytes) override {
++    double loaded = total_bytes ? static_cast<double>(downloaded_bytes) /
++                                      static_cast<double>(total_bytes)
++                                : 0;
++    Send(emit_, base::DictValue()
++                    .Set("id", id_)
++                    .Set("type", "progress")
++                    .Set("loaded", loaded));
++  }
++
++ private:
++  std::string id_;
++  BuiltInAIEmbedderBridge::Emit emit_;
++};
++
++EmbedderTaskType TaskType(const std::string* task_type) {
++  if (!task_type) {
++    return EmbedderTaskType::kNone;
++  }
++  if (*task_type == "semantic-similarity") {
++    return EmbedderTaskType::kSemanticSimilarity;
++  }
++  if (*task_type == "clustering") {
++    return EmbedderTaskType::kClustering;
++  }
++  if (*task_type == "classification") {
++    return EmbedderTaskType::kClassification;
++  }
++  if (*task_type == "retrieval-query") {
++    return EmbedderTaskType::kRetrievalQuery;
++  }
++  if (*task_type == "retrieval-document") {
++    return EmbedderTaskType::kRetrievalDocument;
++  }
++  return EmbedderTaskType::kNone;
++}
++
++}  // namespace
++
++// static
++BuiltInAIEmbedderBridge& BuiltInAIEmbedderBridge::Get() {
++  static base::NoDestructor<BuiltInAIEmbedderBridge> instance;
++  return *instance;
++}
++
++BuiltInAIEmbedderBridge::BuiltInAIEmbedderBridge() = default;
++BuiltInAIEmbedderBridge::~BuiltInAIEmbedderBridge() = default;
++
++// static
++bool BuiltInAIEmbedderBridge::Handles(const std::string& cmd) {
++  return base::StartsWith(cmd, kCommandPrefix);
++}
++
++void BuiltInAIEmbedderBridge::HandleMessage(const base::DictValue& message,
++                                            const std::string& client,
++                                            Emit emit) {
++  const std::string* id = message.FindString("id");
++  const std::string* cmd = message.FindString("cmd");
++  if (!id || !cmd) {
++    return;
++  }
++  SemanticEmbedderService& service = SemanticEmbedderService::Get();
++  const std::string* space = message.FindString("embeddingSpace");
++
++  if (*cmd == "embedder.params") {
++    base::ListValue spaces;
++    for (const std::string& name :
++         SemanticEmbedderService::SupportedEmbeddingSpaces()) {
++      spaces.Append(base::DictValue()
++                        .Set("embeddingSpace", name)
++                        .Set("shutdownDate", base::Value()));
++    }
++    SendResult(emit, *id,
++               base::Value(base::DictValue().Set("supportedSpaces",
++                                                 std::move(spaces))));
++  } else if (*cmd == "embedder.availability") {
++    switch (service.GetAvailability(space ? *space : std::string())) {
++      case EmbedderAvailability::kAvailable:
++        SendResult(emit, *id, base::Value("available"));
++        break;
++      case EmbedderAvailability::kDownloadable:
++        SendResult(emit, *id, base::Value("downloadable"));
++        break;
++      case EmbedderAvailability::kUnsupportedEmbeddingSpace:
++      case EmbedderAvailability::kTooManyRecentCrashes:
++        SendResult(emit, *id, base::Value("unavailable"));
++        break;
++    }
++  } else if (*cmd == "embedder.create") {
++    Create(*id, space ? *space : std::string(), std::move(emit));
++  } else if (*cmd == "embedder.embed") {
++    Embed(*id, client, message, std::move(emit));
++  } else if (*cmd == "embedder.cancel") {
++    const std::string* target = message.FindString("target");
++    if (target) {
++      // Destroying the job cancels the request if it has not started; it then
++      // answers with an AbortError.
++      if (auto it = jobs_.find({client, *target}); it != jobs_.end()) {
++        it->second.reset();
++      }
++    }
++    SendResult(emit, *id, base::Value(true));
++  } else {
++    SendError(emit, *id, "NotSupportedError",
++              "Unknown embedder command: " + *cmd);
++  }
++}
++
++void BuiltInAIEmbedderBridge::Create(const std::string& id,
++                                     const std::string& embedding_space,
++                                     Emit emit) {
++  SemanticEmbedderService& service = SemanticEmbedderService::Get();
++  if (service.GetAvailability(embedding_space) ==
++      EmbedderAvailability::kUnsupportedEmbeddingSpace) {
++    SendError(
++        emit, id, "NotSupportedError",
++        "The embedding space \"" + embedding_space + "\" is not supported.");
++    return;
++  }
++  if (!service.AllowedToLaunch()) {
++    SendError(emit, id, "InvalidStateError", kUnableToCreate);
++    return;
++  }
++  mojo::PendingRemote<on_device_model::mojom::DownloadObserver> monitor;
++  mojo::MakeSelfOwnedReceiver(std::make_unique<ProgressRelay>(id, emit),
++                              monitor.InitWithNewPipeAndPassReceiver());
++  service.AddDownloadObserver(std::move(monitor));
++  service.WaitForModelAvailable(base::BindOnce(
++      [](std::string id, Emit emit, bool available) {
++        if (available && SemanticEmbedderService::Get().AllowedToLaunch()) {
++          SendResult(emit, id, base::Value(true));
++        } else {
++          SendError(emit, id, "InvalidStateError", kUnableToCreate);
++        }
++      },
++      id, std::move(emit)));
++}
++
++void BuiltInAIEmbedderBridge::Embed(const std::string& id,
++                                    const std::string& client,
++                                    const base::DictValue& message,
++                                    Emit emit) {
++  const base::ListValue* list = message.FindList("inputs");
++  std::vector<std::string> inputs;
++  if (list) {
++    for (const base::Value& input : *list) {
++      if (!input.is_string()) {
++        SendError(emit, id, "TypeError", "Every input must be a string.");
++        return;
++      }
++      inputs.push_back(input.GetString());
++    }
++  }
++  if (inputs.empty()) {
++    SendResult(emit, id, base::Value(base::ListValue()));
++    return;
++  }
++  SemanticEmbedderService& service = SemanticEmbedderService::Get();
++  if (!service.AllowedToLaunch()) {
++    SendError(emit, id, "InvalidStateError", kUnableToCreate);
++    return;
++  }
++  std::pair<std::string, std::string> key(client, id);
++  if (jobs_.contains(key)) {
++    SendError(emit, id, "InvalidStateError", "Duplicate request id.");
++    return;
++  }
++  jobs_.emplace(key, std::nullopt);
++  jobs_[key] = service.Embed(
++      inputs, TaskType(message.FindString("taskType")),
++      passage_embeddings::PassagePriority::kUserInitiated,
++      base::BindOnce(&BuiltInAIEmbedderBridge::OnEmbedded,
++                     weak_ptr_factory_.GetWeakPtr(), key, std::move(emit)));
++}
++
++void BuiltInAIEmbedderBridge::OnEmbedded(
++    std::pair<std::string, std::string> key,
++    Emit emit,
++    std::optional<std::vector<std::vector<float>>> embeddings) {
++  auto it = jobs_.find(key);
++  if (it == jobs_.end()) {
++    // The frame went away.
++    return;
++  }
++  bool cancelled = !it->second.has_value();
++  jobs_.erase(it);
++  const std::string& id = key.second;
++  if (!embeddings) {
++    if (cancelled) {
++      SendError(emit, id, "AbortError", "The request was cancelled.");
++    } else {
++      SendError(emit, id, "OperationError", "The input could not be embedded.");
++    }
++    return;
++  }
++  base::ListValue result;
++  for (const std::vector<float>& values : *embeddings) {
++    base::ListValue vector;
++    for (float value : values) {
++      vector.Append(static_cast<double>(value));
++    }
++    result.Append(std::move(vector));
++  }
++  SendResult(emit, id, base::Value(std::move(result)));
++}
++
++void BuiltInAIEmbedderBridge::ReleaseClient(const std::string& client) {
++  // Destroying the jobs cancels what has not started yet. Answers are dropped.
++  std::erase_if(jobs_,
++                [&](const auto& entry) { return entry.first.first == client; });
++}
+diff --git a/ios/chrome/browser/built_in_ai/model/built_in_ai_java_script_feature.mm b/ios/chrome/browser/built_in_ai/model/built_in_ai_java_script_feature.mm
+index 09eae465ada6e..647a85d0bfe04 100644
+--- a/ios/chrome/browser/built_in_ai/model/built_in_ai_java_script_feature.mm
++++ b/ios/chrome/browser/built_in_ai/model/built_in_ai_java_script_feature.mm
+@@ -7,6 +7,7 @@
+ #import <UIKit/UIKit.h>
+ 
+ #import "base/functional/bind.h"
++#import "base/json/json_reader.h"
+ #import "base/logging.h"
+ #import "base/strings/strcat.h"
+ #import "base/strings/string_number_conversions.h"
+@@ -14,6 +15,7 @@
+ #import "base/task/bind_post_task.h"
+ #import "base/task/sequenced_task_runner.h"
+ #import "base/values.h"
++#import "ios/chrome/browser/built_in_ai/model/built_in_ai_embedder_bridge.h"
+ #import "ios/chrome/browser/built_in_ai/model/engine_swift.h"
+ #import "ios/chrome/browser/built_in_ai/model/built_in_ai_tab_helper.h"
+ #import "ios/web/public/js_messaging/script_message.h"
+@@ -143,6 +145,18 @@ void DeliverToFrame(base::WeakPtr<web::WebState> weak_web_state,
+   auto deliver = base::BindPostTask(
+       base::SequencedTaskRunner::GetCurrentDefault(),
+       base::BindRepeating(&DeliverToFrame, web_state->GetWeakPtr(), *frame_id));
++  // SemanticEmbedder runs on Chrome's own embedder, shared with the Blink
++  // build, and the rest on the engine.
++  std::optional<base::Value> parsed = base::JSONReader::Read(
++      *message, base::JSON_PARSE_RFC);
++  if (parsed && parsed->is_dict()) {
++    const std::string* cmd = parsed->GetDict().FindString("cmd");
++    if (cmd && BuiltInAIEmbedderBridge::Handles(*cmd)) {
++      BuiltInAIEmbedderBridge::Get().HandleMessage(
++          parsed->GetDict(), ClientKey(web_state, *frame_id), deliver);
++      return;
++    }
++  }
+   [[BuiltInAIEngine sharedEngine]
+       handleMessage:base::SysUTF8ToNSString(*message)
+              client:base::SysUTF8ToNSString(ClientKey(web_state, *frame_id))
+diff --git a/ios/chrome/browser/built_in_ai/model/built_in_ai_tab_helper.mm b/ios/chrome/browser/built_in_ai/model/built_in_ai_tab_helper.mm
+index ee82bd46f6d46..04a612b044988 100644
+--- a/ios/chrome/browser/built_in_ai/model/built_in_ai_tab_helper.mm
++++ b/ios/chrome/browser/built_in_ai/model/built_in_ai_tab_helper.mm
+@@ -5,6 +5,7 @@
+ #import "ios/chrome/browser/built_in_ai/model/built_in_ai_tab_helper.h"
+ 
+ #import "base/strings/sys_string_conversions.h"
++#import "ios/chrome/browser/built_in_ai/model/built_in_ai_embedder_bridge.h"
+ #import "ios/chrome/browser/built_in_ai/model/engine_swift.h"
+ #import "ios/chrome/browser/built_in_ai/model/built_in_ai_java_script_feature.h"
+ 
+@@ -41,6 +42,8 @@
+ }
+ 
+ void BuiltInAITabHelper::Release(const std::string& frame_id) {
++  BuiltInAIEmbedderBridge::Get().ReleaseClient(
++      BuiltInAIJavaScriptFeature::ClientKey(web_state_, frame_id));
+   [[BuiltInAIEngine sharedEngine]
+       releaseClient:base::SysUTF8ToNSString(
+                         BuiltInAIJavaScriptFeature::ClientKey(web_state_,
+diff --git a/ios/chrome/browser/built_in_ai/model/embedder/BUILD.gn b/ios/chrome/browser/built_in_ai/model/embedder/BUILD.gn
+new file mode 100644
+index 0000000000000..7018bb6adc971
+--- /dev/null
++++ b/ios/chrome/browser/built_in_ai/model/embedder/BUILD.gn
+@@ -0,0 +1,29 @@
++# Copyright 2026 The Chromium Authors
++# Use of this source code is governed by a BSD-style license that can be
++# found in the LICENSE file.
++
++# Serves `SemanticEmbedder` with Chrome's AI Embeddings component
++# (EmbeddingGemma 300M), for both the Blink and the WebKit build.
++source_set("embedder") {
++  sources = [
++    "ai_embeddings_component.h",
++    "ai_embeddings_component.mm",
++    "semantic_embedder_service.h",
++    "semantic_embedder_service.mm",
++  ]
++  public_deps = [
++    "//base",
++    "//components/component_updater",
++    "//components/passage_embeddings/core",
++    "//components/update_client",
++    "//mojo/public/cpp/bindings",
++    "//services/on_device_model/public/mojom",
++  ]
++  deps = [
++    "//components/crx_file",
++    "//components/optimization_guide/core",
++    "//components/optimization_guide/proto:optimization_guide_proto",
++    "//ios/chrome/browser/shared/model/application_context",
++    "//services/passage_embeddings",
++  ]
++}
+diff --git a/ios/chrome/browser/built_in_ai/model/embedder/DEPS b/ios/chrome/browser/built_in_ai/model/embedder/DEPS
+new file mode 100644
+index 0000000000000..b2e4dfb148e31
+--- /dev/null
++++ b/ios/chrome/browser/built_in_ai/model/embedder/DEPS
+@@ -0,0 +1,12 @@
++include_rules = [
++  # keep-sorted start
++  "+components/component_updater",
++  "+components/crx_file/id_util.h",
++  "+components/optimization_guide/core",
++  "+components/optimization_guide/proto",
++  "+components/passage_embeddings/core",
++  "+components/update_client",
++  "+services/on_device_model/public/mojom",
++  "+services/passage_embeddings/passage_embeddings_service.h",
++  # keep-sorted end
++]
+diff --git a/ios/chrome/browser/built_in_ai/model/embedder/ai_embeddings_component.h b/ios/chrome/browser/built_in_ai/model/embedder/ai_embeddings_component.h
+new file mode 100644
+index 0000000000000..66ebd0fa4b5a6
+--- /dev/null
++++ b/ios/chrome/browser/built_in_ai/model/embedder/ai_embeddings_component.h
+@@ -0,0 +1,49 @@
++// Copyright 2026 The Chromium Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#ifndef IOS_CHROME_BROWSER_BUILT_IN_AI_MODEL_EMBEDDER_AI_EMBEDDINGS_COMPONENT_H_
++#define IOS_CHROME_BROWSER_BUILT_IN_AI_MODEL_EMBEDDER_AI_EMBEDDINGS_COMPONENT_H_
++
++#include <string>
++
++#include "base/functional/callback_forward.h"
++#include "components/component_updater/component_updater_service.h"
++
++namespace base {
++class FilePath;
++class Version;
++}  // namespace base
++
++namespace built_in_ai {
++
++// The model files the component installs.
++inline constexpr char kAIEmbeddingsModelFileName[] = "model.tflite";
++inline constexpr char kAIEmbeddingsTokenizerFileName[] = "tokenizer.spm";
++
++// The id of Chrome's "AI Embeddings" component, EmbeddingGemma 300M, which
++// desktop Chrome serves `SemanticEmbedder` with.
++std::string GetAIEmbeddingsComponentId();
++
++// Registers the component with `cus`, and calls `on_ready` with the install
++// directory of every version that is installed or becomes installed. Calls
++// `registered` once registration is done.
++void RegisterAIEmbeddingsComponent(
++    component_updater::ComponentUpdateService* cus,
++    base::RepeatingCallback<void(const base::Version&, const base::FilePath&)>
++        on_ready,
++    base::OnceClosure registered);
++
++}  // namespace built_in_ai
++
++namespace component_updater {
++
++// Checks for the component right away, which downloads it if it is missing.
++// This is the function that `OnDemandUpdater` lets call `OnDemandUpdate()`,
++// as on desktop.
++void UpdateAIEmbeddingsComponentOnDemand(OnDemandUpdater::Priority priority,
++                                         Callback callback);
++
++}  // namespace component_updater
++
++#endif  // IOS_CHROME_BROWSER_BUILT_IN_AI_MODEL_EMBEDDER_AI_EMBEDDINGS_COMPONENT_H_
+diff --git a/ios/chrome/browser/built_in_ai/model/embedder/ai_embeddings_component.mm b/ios/chrome/browser/built_in_ai/model/embedder/ai_embeddings_component.mm
+new file mode 100644
+index 0000000000000..e363907040b5f
+--- /dev/null
++++ b/ios/chrome/browser/built_in_ai/model/embedder/ai_embeddings_component.mm
+@@ -0,0 +1,120 @@
++// Copyright 2026 The Chromium Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#import "ios/chrome/browser/built_in_ai/model/embedder/ai_embeddings_component.h"
++
++#import <stdint.h>
++
++#import <array>
++#import <memory>
++#import <utility>
++#import <vector>
++
++#import "base/files/file_path.h"
++#import "base/files/file_util.h"
++#import "base/functional/bind.h"
++#import "base/functional/callback.h"
++#import "base/values.h"
++#import "base/version.h"
++#import "components/component_updater/component_installer.h"
++#import "components/crx_file/id_util.h"
++#import "ios/chrome/browser/shared/model/application_context/application_context.h"
++
++namespace built_in_ai {
++namespace {
++
++// The SHA-256 of the component's public key, as in
++// //chrome/browser/component_updater/ai_embeddings_component_installer.cc.
++constexpr std::array<uint8_t, 32> kAIEmbeddingsPublicKeySHA256 = {
++    0x33, 0xa9, 0xfe, 0xd3, 0x6c, 0x37, 0x60, 0x8e, 0x3b, 0x3d, 0xe4,
++    0x1d, 0x52, 0x91, 0x2a, 0x87, 0xdd, 0x95, 0x72, 0xaa, 0xaa, 0xd8,
++    0xe9, 0x71, 0xdd, 0x66, 0x5f, 0x88, 0x6c, 0x08, 0xae, 0x33};
++
++constexpr char kAIEmbeddingsManifestName[] = "AI Embeddings Model";
++
++// Installs Chrome's AI Embeddings component, as desktop Chrome does, without
++// desktop's setting and enterprise policy, which iOS does not have.
++class AIEmbeddingsComponentInstallerPolicy
++    : public component_updater::ComponentInstallerPolicy {
++ public:
++  explicit AIEmbeddingsComponentInstallerPolicy(
++      base::RepeatingCallback<void(const base::Version&, const base::FilePath&)>
++          on_ready)
++      : on_ready_(std::move(on_ready)) {}
++  AIEmbeddingsComponentInstallerPolicy(
++      const AIEmbeddingsComponentInstallerPolicy&) = delete;
++  AIEmbeddingsComponentInstallerPolicy& operator=(
++      const AIEmbeddingsComponentInstallerPolicy&) = delete;
++  ~AIEmbeddingsComponentInstallerPolicy() override = default;
++
++ private:
++  // component_updater::ComponentInstallerPolicy:
++  bool SupportsGroupPolicyEnabledComponentUpdates() const override {
++    return true;
++  }
++  bool RequiresNetworkEncryption() const override { return false; }
++  update_client::CrxInstaller::Result OnCustomInstall(
++      const base::DictValue& manifest,
++      const base::FilePath& install_dir) override {
++    return update_client::CrxInstaller::Result(
++        update_client::InstallError::NONE);
++  }
++  void OnCustomUninstall() override {}
++  bool VerifyInstallation(const base::DictValue& manifest,
++                          const base::FilePath& install_dir) const override {
++    return base::PathExists(install_dir.Append(kAIEmbeddingsModelFileName)) &&
++           base::PathExists(install_dir.Append(kAIEmbeddingsTokenizerFileName));
++  }
++  void ComponentReady(const base::Version& version,
++                      const base::FilePath& install_dir,
++                      base::DictValue manifest) override {
++    on_ready_.Run(version, install_dir);
++  }
++  base::FilePath GetRelativeInstallDir() const override {
++    return base::FilePath(FILE_PATH_LITERAL("AIEmbeddings"));
++  }
++  void GetHash(std::vector<uint8_t>* hash) const override {
++    hash->assign_range(kAIEmbeddingsPublicKeySHA256);
++  }
++  std::string GetName() const override { return kAIEmbeddingsManifestName; }
++  update_client::InstallerAttributes GetInstallerAttributes() const override {
++    return update_client::InstallerAttributes();
++  }
++  bool AllowCachedCopies() const override { return false; }
++
++  base::RepeatingCallback<void(const base::Version&, const base::FilePath&)>
++      on_ready_;
++};
++
++}  // namespace
++
++std::string GetAIEmbeddingsComponentId() {
++  return crx_file::id_util::GenerateIdFromHash(kAIEmbeddingsPublicKeySHA256);
++}
++
++void RegisterAIEmbeddingsComponent(
++    component_updater::ComponentUpdateService* cus,
++    base::RepeatingCallback<void(const base::Version&, const base::FilePath&)>
++        on_ready,
++    base::OnceClosure registered) {
++  base::MakeRefCounted<component_updater::ComponentInstaller>(
++      std::make_unique<AIEmbeddingsComponentInstallerPolicy>(
++          std::move(on_ready)))
++      ->Register(cus, std::move(registered));
++}
++
++}  // namespace built_in_ai
++
++namespace component_updater {
++
++void UpdateAIEmbeddingsComponentOnDemand(OnDemandUpdater::Priority priority,
++                                         Callback callback) {
++  GetApplicationContext()
++      ->GetComponentUpdateService()
++      ->GetOnDemandUpdater()
++      .OnDemandUpdate(built_in_ai::GetAIEmbeddingsComponentId(), priority,
++                      std::move(callback));
++}
++
++}  // namespace component_updater
+diff --git a/ios/chrome/browser/built_in_ai/model/embedder/semantic_embedder_service.h b/ios/chrome/browser/built_in_ai/model/embedder/semantic_embedder_service.h
+new file mode 100644
+index 0000000000000..f78cae3b7513f
+--- /dev/null
++++ b/ios/chrome/browser/built_in_ai/model/embedder/semantic_embedder_service.h
+@@ -0,0 +1,155 @@
++// Copyright 2026 The Chromium Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#ifndef IOS_CHROME_BROWSER_BUILT_IN_AI_MODEL_EMBEDDER_SEMANTIC_EMBEDDER_SERVICE_H_
++#define IOS_CHROME_BROWSER_BUILT_IN_AI_MODEL_EMBEDDER_SEMANTIC_EMBEDDER_SERVICE_H_
++
++#include <memory>
++#include <optional>
++#include <string>
++#include <string_view>
++#include <vector>
++
++#include "base/functional/callback.h"
++#include "base/memory/weak_ptr.h"
++#include "base/no_destructor.h"
++#include "base/scoped_observation.h"
++#include "components/component_updater/component_updater_service.h"
++#include "components/passage_embeddings/core/passage_embeddings_service_controller.h"
++#include "components/passage_embeddings/core/passage_embeddings_service_launcher.h"
++#include "components/passage_embeddings/core/passage_embeddings_types.h"
++#include "components/update_client/update_client_errors.h"
++#include "mojo/public/cpp/bindings/pending_remote.h"
++#include "services/on_device_model/public/mojom/download_observer.mojom-forward.h"
++
++namespace base {
++class FilePath;
++class Version;
++}  // namespace base
++
++namespace optimization_guide {
++class OnDeviceModelDownloadProgressManager;
++}  // namespace optimization_guide
++
++namespace passage_embeddings {
++class PassageEmbeddingsService;
++}  // namespace passage_embeddings
++
++namespace built_in_ai {
++
++// The one embedding space served, as on desktop.
++inline constexpr char kEmbeddingGemmaV1Space[] = "embeddinggemma-300m";
++
++// What `SemanticEmbedder.availability()` reports, as desktop Chrome decides it.
++enum class EmbedderAvailability {
++  kAvailable,
++  kDownloadable,
++  kUnsupportedEmbeddingSpace,
++  kTooManyRecentCrashes,
++};
++
++// The task types of `SemanticEmbedder.embed()`, which select EmbeddingGemma's
++// prompts.
++enum class EmbedderTaskType {
++  kNone,
++  kSemanticSimilarity,
++  kClustering,
++  kClassification,
++  kRetrievalQuery,
++  kRetrievalDocument,
++};
++
++// Serves `SemanticEmbedder` with the same model and code as desktop Chrome:
++// Chrome's AI Embeddings component (EmbeddingGemma 300M), run by the passage
++// embeddings service and its controller. Desktop runs the service in a utility
++// process; iOS runs it in the app's process, which still keeps the model off
++// the main thread. Lives on the main thread. Both builds use it: the Blink
++// build through `blink::mojom::AIManager`, the WebKit build through the
++// polyfill's native bridge.
++class SemanticEmbedderService
++    : public passage_embeddings::PassageEmbeddingsServiceLauncher,
++      public passage_embeddings::EmbedderMetadataObserver,
++      public component_updater::ServiceObserver {
++ public:
++  // The embeddings of a request, one per input, or nothing if it failed or was
++  // cancelled.
++  using EmbedCallback =
++      base::OnceCallback<void(std::optional<std::vector<std::vector<float>>>)>;
++
++  static SemanticEmbedderService& Get();
++
++  SemanticEmbedderService(const SemanticEmbedderService&) = delete;
++  SemanticEmbedderService& operator=(const SemanticEmbedderService&) = delete;
++
++  // The embedding spaces served.
++  static std::vector<std::string> SupportedEmbeddingSpaces();
++
++  // What `availability()` reports for `embedding_space`.
++  EmbedderAvailability GetAvailability(std::string_view embedding_space);
++
++  // Reports the model's download progress to `monitor`.
++  void AddDownloadObserver(
++      mojo::PendingRemote<on_device_model::mojom::DownloadObserver> monitor);
++
++  // Downloads the model if it is missing, and calls `callback` once the model
++  // is loaded, with whether it is.
++  void WaitForModelAvailable(base::OnceCallback<void(bool)> callback);
++
++  // Embeds `inputs` with the prompt of `task_type`. Destroying the returned
++  // job cancels the request if it has not started. `callback` runs either way.
++  [[nodiscard]] passage_embeddings::Embedder::Job Embed(
++      const std::vector<std::string>& inputs,
++      EmbedderTaskType task_type,
++      passage_embeddings::PassagePriority priority,
++      EmbedCallback callback);
++
++  // Prefixes `input` with EmbeddingGemma's prompt for `task_type`, as desktop
++  // Chrome does in //chrome/browser/ai/ai_semantic_embedder.cc.
++  static std::string FormatInput(EmbedderTaskType task_type,
++                                 const std::string& input);
++
++  // passage_embeddings::PassageEmbeddingsServiceLauncher:
++  void LaunchService(
++      mojo::PendingReceiver<passage_embeddings::mojom::PassageEmbeddingsService>
++          receiver) override;
++  void OnServiceDisconnected(bool is_idle) override;
++  // Whether an embedder may run at all: not after three crashes in a row.
++  bool AllowedToLaunch() const override;
++
++ private:
++  friend class base::NoDestructor<SemanticEmbedderService>;
++
++  SemanticEmbedderService();
++  ~SemanticEmbedderService() override;
++
++  void OnComponentReady(const base::Version& version,
++                        const base::FilePath& install_dir);
++  void OnComponentRegistered();
++  void OnComponentUpdateFinished(update_client::Error error);
++  void FlushCallbacks();
++
++  // passage_embeddings::EmbedderMetadataObserver:
++  void EmbedderMetadataUpdated(
++      passage_embeddings::EmbedderMetadata metadata) override;
++
++  // component_updater::ServiceObserver:
++  void OnEvent(const component_updater::CrxUpdateItem& item) override;
++
++  passage_embeddings::PassageEmbeddingsServiceController controller_;
++  std::unique_ptr<passage_embeddings::PassageEmbeddingsService> service_;
++  std::unique_ptr<optimization_guide::OnDeviceModelDownloadProgressManager>
++      download_progress_manager_;
++  std::vector<base::OnceCallback<void(bool)>> pending_callbacks_;
++  bool registered_ = false;
++  bool registering_ = false;
++  int consecutive_crashes_ = 0;
++  base::ScopedObservation<component_updater::ComponentUpdateService,
++                          component_updater::ServiceObserver>
++      component_updater_observation_{this};
++  base::WeakPtrFactory<SemanticEmbedderService> weak_ptr_factory_{this};
++};
++
++}  // namespace built_in_ai
++
++#endif  // IOS_CHROME_BROWSER_BUILT_IN_AI_MODEL_EMBEDDER_SEMANTIC_EMBEDDER_SERVICE_H_
+diff --git a/ios/chrome/browser/built_in_ai/model/embedder/semantic_embedder_service.mm b/ios/chrome/browser/built_in_ai/model/embedder/semantic_embedder_service.mm
+new file mode 100644
+index 0000000000000..4ffcffe06071d
+--- /dev/null
++++ b/ios/chrome/browser/built_in_ai/model/embedder/semantic_embedder_service.mm
+@@ -0,0 +1,302 @@
++// Copyright 2026 The Chromium Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#import "ios/chrome/browser/built_in_ai/model/embedder/semantic_embedder_service.h"
++
++#import <stdint.h>
++
++#import <utility>
++
++#import "base/containers/flat_set.h"
++#import "base/files/file_path.h"
++#import "base/functional/bind.h"
++#import "base/task/bind_post_task.h"
++#import "base/task/sequenced_task_runner.h"
++#import "base/version.h"
++#import "components/optimization_guide/core/delivery/model_info.h"
++#import "components/optimization_guide/core/model_execution/on_device_model_download_progress_manager.h"
++#import "components/optimization_guide/core/optimization_guide_proto_util.h"
++#import "components/optimization_guide/proto/common_types.pb.h"
++#import "components/optimization_guide/proto/passage_embeddings_model_metadata.pb.h"
++#import "components/update_client/crx_update_item.h"
++#import "components/update_client/update_client.h"
++#import "ios/chrome/browser/built_in_ai/model/embedder/ai_embeddings_component.h"
++#import "ios/chrome/browser/shared/model/application_context/application_context.h"
++#import "services/passage_embeddings/passage_embeddings_service.h"
++
++namespace built_in_ai {
++namespace {
++
++// As desktop's crash limit in AISemanticEmbedderServiceLauncher.
++constexpr int kMaxCrashes = 3;
++
++// As in
++// //chrome/browser/component_updater/ai_embeddings_component_installer.cc.
++constexpr uint32_t kInputWindowSize = 2048;
++constexpr uint32_t kOutputSize = 768;
++
++component_updater::ComponentUpdateService* ComponentUpdater() {
++  ApplicationContext* context = GetApplicationContext();
++  return context ? context->GetComponentUpdateService() : nullptr;
++}
++
++}  // namespace
++
++// static
++SemanticEmbedderService& SemanticEmbedderService::Get() {
++  static base::NoDestructor<SemanticEmbedderService> instance;
++  return *instance;
++}
++
++SemanticEmbedderService::SemanticEmbedderService()
++    : controller_(*this, /*execute_for_gemma=*/true) {
++  controller_.AddObserver(this);
++}
++
++SemanticEmbedderService::~SemanticEmbedderService() {
++  controller_.RemoveObserver(this);
++}
++
++// static
++std::vector<std::string> SemanticEmbedderService::SupportedEmbeddingSpaces() {
++  return {kEmbeddingGemmaV1Space};
++}
++
++EmbedderAvailability SemanticEmbedderService::GetAvailability(
++    std::string_view embedding_space) {
++  if (embedding_space != kEmbeddingGemmaV1Space) {
++    return EmbedderAvailability::kUnsupportedEmbeddingSpace;
++  }
++  if (!controller_.IsModelAvailable()) {
++    return EmbedderAvailability::kDownloadable;
++  }
++  if (!AllowedToLaunch()) {
++    return EmbedderAvailability::kTooManyRecentCrashes;
++  }
++  return EmbedderAvailability::kAvailable;
++}
++
++bool SemanticEmbedderService::AllowedToLaunch() const {
++  return consecutive_crashes_ < kMaxCrashes;
++}
++
++void SemanticEmbedderService::AddDownloadObserver(
++    mojo::PendingRemote<on_device_model::mojom::DownloadObserver> monitor) {
++  component_updater::ComponentUpdateService* cus = ComponentUpdater();
++  if (!download_progress_manager_ && cus) {
++    download_progress_manager_ = std::make_unique<
++        optimization_guide::OnDeviceModelDownloadProgressManager>(
++        cus, base::flat_set<std::string>{GetAIEmbeddingsComponentId()},
++        /*enable_unloadable_progress=*/true);
++  }
++  if (download_progress_manager_) {
++    download_progress_manager_->AddObserver(std::move(monitor));
++  }
++}
++
++void SemanticEmbedderService::WaitForModelAvailable(
++    base::OnceCallback<void(bool)> callback) {
++  if (controller_.IsModelAvailable()) {
++    download_progress_manager_.reset();
++    std::move(callback).Run(true);
++    return;
++  }
++  bool was_empty = pending_callbacks_.empty();
++  pending_callbacks_.push_back(std::move(callback));
++  if (!was_empty) {
++    return;
++  }
++  component_updater::ComponentUpdateService* cus = ComponentUpdater();
++  if (!cus) {
++    base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
++        FROM_HERE, base::BindOnce(&SemanticEmbedderService::FlushCallbacks,
++                                  weak_ptr_factory_.GetWeakPtr()));
++    return;
++  }
++  if (registered_) {
++    OnComponentRegistered();
++    return;
++  }
++  if (registering_) {
++    return;
++  }
++  // The component is registered when a page first asks for the model, as on
++  // desktop, so that nothing is downloaded until then.
++  registering_ = true;
++  RegisterAIEmbeddingsComponent(
++      cus,
++      base::BindRepeating(&SemanticEmbedderService::OnComponentReady,
++                          weak_ptr_factory_.GetWeakPtr()),
++      base::BindOnce(
++          [](base::WeakPtr<SemanticEmbedderService> service) {
++            if (service) {
++              service->registered_ = true;
++              service->registering_ = false;
++              service->OnComponentRegistered();
++            }
++          },
++          weak_ptr_factory_.GetWeakPtr()));
++}
++
++void SemanticEmbedderService::OnComponentRegistered() {
++  if (controller_.IsModelAvailable()) {
++    // Registration found an installed version and loaded it.
++    FlushCallbacks();
++    return;
++  }
++  component_updater::ComponentUpdateService* cus = ComponentUpdater();
++  if (!cus) {
++    FlushCallbacks();
++    return;
++  }
++  if (!component_updater_observation_.IsObserving()) {
++    component_updater_observation_.Observe(cus);
++  }
++  component_updater::UpdateAIEmbeddingsComponentOnDemand(
++      component_updater::OnDemandUpdater::Priority::FOREGROUND,
++      base::BindOnce(&SemanticEmbedderService::OnComponentUpdateFinished,
++                     weak_ptr_factory_.GetWeakPtr()));
++}
++
++void SemanticEmbedderService::OnComponentUpdateFinished(
++    update_client::Error error) {
++  if (controller_.IsModelAvailable()) {
++    return;
++  }
++  if (error != update_client::Error::NONE &&
++      error != update_client::Error::UPDATE_IN_PROGRESS) {
++    FlushCallbacks();
++  }
++  // Otherwise `OnEvent()` or `EmbedderMetadataUpdated()` finishes the wait.
++}
++
++void SemanticEmbedderService::OnEvent(
++    const component_updater::CrxUpdateItem& item) {
++  if (item.id != GetAIEmbeddingsComponentId()) {
++    return;
++  }
++  if ((item.state == update_client::ComponentState::kUpdateError ||
++       item.state == update_client::ComponentState::kUpdated ||
++       item.state == update_client::ComponentState::kUpToDate) &&
++      !controller_.IsModelAvailable()) {
++    FlushCallbacks();
++  }
++}
++
++void SemanticEmbedderService::OnComponentReady(
++    const base::Version& version,
++    const base::FilePath& install_dir) {
++  optimization_guide::proto::PassageEmbeddingsModelMetadata metadata;
++  metadata.set_input_window_size(kInputWindowSize);
++  metadata.set_output_size(kOutputSize);
++
++  uint64_t version_number = 0;
++  for (uint32_t component : version.components()) {
++    version_number = (version_number << 16) + component;
++  }
++
++  optimization_guide::ModelInfo model_info{
++      .model_file_path = install_dir.Append(kAIEmbeddingsModelFileName),
++      .additional_files = {install_dir.Append(kAIEmbeddingsTokenizerFileName)},
++      .version = static_cast<int64_t>(version_number),
++      .model_metadata = optimization_guide::AnyWrapProto(metadata),
++  };
++  controller_.MaybeUpdateModelInfo(&model_info);
++}
++
++void SemanticEmbedderService::EmbedderMetadataUpdated(
++    passage_embeddings::EmbedderMetadata metadata) {
++  consecutive_crashes_ = 0;
++  FlushCallbacks();
++}
++
++void SemanticEmbedderService::FlushCallbacks() {
++  auto callbacks = std::exchange(pending_callbacks_, {});
++  download_progress_manager_.reset();
++  component_updater_observation_.Reset();
++  bool available = controller_.IsModelAvailable();
++  for (auto& callback : callbacks) {
++    std::move(callback).Run(available);
++  }
++}
++
++passage_embeddings::Embedder::Job SemanticEmbedderService::Embed(
++    const std::vector<std::string>& inputs,
++    EmbedderTaskType task_type,
++    passage_embeddings::PassagePriority priority,
++    EmbedCallback callback) {
++  std::vector<std::string> formatted;
++  formatted.reserve(inputs.size());
++  for (const std::string& input : inputs) {
++    formatted.push_back(FormatInput(task_type, input));
++  }
++  return controller_.GetEmbedder()->ComputePassagesEmbeddings(
++      priority, std::move(formatted),
++      base::BindPostTask(
++          base::SequencedTaskRunner::GetCurrentDefault(),
++          base::BindOnce(
++              [](base::WeakPtr<SemanticEmbedderService> service,
++                 EmbedCallback callback, std::vector<std::string> passages,
++                 std::vector<passage_embeddings::Embedding> embeddings,
++                 uint64_t job_id,
++                 passage_embeddings::ComputeEmbeddingsStatus status) {
++                if (status !=
++                        passage_embeddings::ComputeEmbeddingsStatus::kSuccess ||
++                    embeddings.size() != passages.size()) {
++                  std::move(callback).Run(std::nullopt);
++                  return;
++                }
++                if (service) {
++                  service->consecutive_crashes_ = 0;
++                }
++                std::vector<std::vector<float>> result;
++                result.reserve(embeddings.size());
++                for (const passage_embeddings::Embedding& embedding :
++                     embeddings) {
++                  result.push_back(embedding.GetData());
++                }
++                std::move(callback).Run(std::move(result));
++              },
++              weak_ptr_factory_.GetWeakPtr(), std::move(callback))));
++}
++
++// static
++std::string SemanticEmbedderService::FormatInput(EmbedderTaskType task_type,
++                                                 const std::string& input) {
++  switch (task_type) {
++    case EmbedderTaskType::kNone:
++      return input;
++    case EmbedderTaskType::kSemanticSimilarity:
++      return "task: sentence similarity | query: " + input;
++    case EmbedderTaskType::kClustering:
++      return "task: clustering | query: " + input;
++    case EmbedderTaskType::kClassification:
++      return "task: classification | query: " + input;
++    case EmbedderTaskType::kRetrievalQuery:
++      return "task: search result | query: " + input;
++    case EmbedderTaskType::kRetrievalDocument:
++      return "title: none | text: " + input;
++  }
++}
++
++void SemanticEmbedderService::LaunchService(
++    mojo::PendingReceiver<passage_embeddings::mojom::PassageEmbeddingsService>
++        receiver) {
++  // In the app's process: the service runs the model on a task runner of its
++  // own.
++  service_ = std::make_unique<passage_embeddings::PassageEmbeddingsService>(
++      std::move(receiver));
++}
++
++void SemanticEmbedderService::OnServiceDisconnected(bool is_idle) {
++  if (!is_idle) {
++    consecutive_crashes_++;
++  }
++  // The controller dropped its end. Release the model's memory, but not from
++  // inside the service's own disconnect handling.
++  base::SequencedTaskRunner::GetCurrentDefault()->DeleteSoon(
++      FROM_HERE, std::move(service_));
++}
++
++}  // namespace built_in_ai
+diff --git a/ios/chrome/browser/built_in_ai/model/resources/built_in_ai_bridge.ts b/ios/chrome/browser/built_in_ai/model/resources/built_in_ai_bridge.ts
+index 78c5b059a148b..d251335bad22a 100644
+--- a/ios/chrome/browser/built_in_ai/model/resources/built_in_ai_bridge.ts
++++ b/ios/chrome/browser/built_in_ai/model/resources/built_in_ai_bridge.ts
+@@ -6,8 +6,10 @@
+  * @fileoverview The transport between the built-in AI polyfills in the page
+  * and the on-device models of the browser. It is the bridge that the
+  * polyfill's `native` backend looks for: `send()` posts one message to the
+- * browser, and every event the browser sends back goes to the callback given
+- * to `listen()`.
++ * browser, and every event the browser sends back goes to each callback given
++ * to `listen()`. Several polyfills share the bridge, LanguageModel's and
++ * SemanticEmbedder's, and each ignores the events of messages it did not
++ * send.
+  */
+ 
+ import {CrWebApi, gCrWeb} from '//ios/web/public/js_messaging/resources/gcrweb.js';
+@@ -17,11 +19,11 @@ const HANDLER_NAME = 'BuiltInAIMessageHandler';
+ 
+ type Listener = (event: object) => void;
+ 
+-let listener: Listener|null = null;
++const listeners = new Set<Listener>();
+ 
+ // Called by the browser with each event, as a JSON string.
+ function deliver(event: string): void {
+-  if (!listener) {
++  if (!listeners.size) {
+     return;
+   }
+   let parsed: object;
+@@ -30,7 +32,9 @@ function deliver(event: string): void {
+   } catch {
+     return;
+   }
+-  listener(parsed);
++  for (const listener of listeners) {
++    listener(parsed);
++  }
+ }
+ 
+ // The built-in AI APIs exist in secure contexts only.
+@@ -47,7 +51,7 @@ if (window.isSecureContext) {
+       });
+     },
+     listen(callback: Listener): void {
+-      listener = callback;
++      listeners.add(callback);
+     },
+   });
+   Object.defineProperty(window, '__builtInAINativeBridge', {
