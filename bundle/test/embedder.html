@@ -1,0 +1,136 @@
+<!doctype html>
+<!--
+  Copyright 2026 Google LLC
+  SPDX-License-Identifier: Apache-2.0
+-->
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>SemanticEmbedder Check</title>
+    <style>
+      :root {
+        color-scheme: light dark;
+        --pass: #188038;
+        --fail: #c5221f;
+      }
+      body {
+        font:
+          18px/1.4 system-ui,
+          sans-serif;
+        margin: 16px;
+      }
+      p {
+        margin: 12px 0;
+      }
+      .pass {
+        color: var(--pass);
+      }
+      .fail {
+        color: var(--fail);
+      }
+      button {
+        font: inherit;
+        padding: 12px;
+        width: 100%;
+      }
+    </style>
+  </head>
+  <body>
+    <h1>SemanticEmbedder Check</h1>
+    <div id="results"></div>
+    <script type="module">
+      // Embeds the inputs that desktop Chromium embedded, and compares the
+      // vectors with its vectors by cosine similarity. They match when both
+      // run Chrome's AI Embeddings component. Only EmbeddingGemma loads, so
+      // the check runs on its own, without the language models.
+      const results = document.querySelector('#results');
+      const line = (text, className = '') => {
+        const p = document.createElement('p');
+        p.textContent = text;
+        p.className = className;
+        results.append(p);
+        return p;
+      };
+      const embeddingSpace = 'embeddinggemma-300m';
+      const cosine = (a, b) => {
+        let dot = 0;
+        let normA = 0;
+        let normB = 0;
+        for (let i = 0; i < a.length; i++) {
+          dot += a[i] * b[i];
+          normA += a[i] * a[i];
+          normB += b[i] * b[i];
+        }
+        return dot / Math.sqrt(normA * normB);
+      };
+
+      try {
+        if (!('SemanticEmbedder' in self)) {
+          throw new Error('SemanticEmbedder is missing.');
+        }
+        const { supportedSpaces } = await SemanticEmbedder.params();
+        line(
+          `params: ${supportedSpaces.map((s) => s.embeddingSpace).join(', ')}`,
+        );
+        const availability = await SemanticEmbedder.availability({
+          embeddingSpace,
+        });
+        line(`availability: ${availability}`);
+        if (availability === 'unavailable') {
+          throw new Error('SemanticEmbedder is unavailable.');
+        }
+        let embedder;
+        if (availability === 'available') {
+          embedder = await SemanticEmbedder.create({ embeddingSpace });
+        } else {
+          // Downloading the model needs a tap in Chrome.
+          const button = document.createElement('button');
+          button.textContent = 'Download the embedding model (223 MB)';
+          results.append(button);
+          await new Promise((resolve) =>
+            button.addEventListener('click', resolve, { once: true }),
+          );
+          button.disabled = true;
+          embedder = await SemanticEmbedder.create({
+            embeddingSpace,
+            monitor(target) {
+              target.addEventListener('downloadprogress', (event) => {
+                button.textContent = `Downloading: ${Math.round(
+                  event.loaded * 100,
+                )}%`;
+              });
+            },
+          });
+          button.remove();
+        }
+        line(`embedder: ${embedder.embeddingSpace}`);
+
+        const reference = await (await fetch('embedder-reference.json')).json();
+        const started = performance.now();
+        let lowest = 1;
+        for (const { input, taskType, values } of reference.results) {
+          const { embeddings } = await embedder.embed(
+            input,
+            taskType ? { taskType } : {},
+          );
+          const similarity = cosine(embeddings[0].values, values);
+          lowest = Math.min(lowest, similarity);
+          line(
+            `${taskType ?? 'no task'}: ${similarity.toFixed(5)}`,
+            similarity >= 0.99 ? 'pass' : 'fail',
+          );
+        }
+        const ms = Math.round(performance.now() - started);
+        line(
+          `${lowest >= 0.99 ? 'PASS' : 'FAIL'}: ${reference.results.length} inputs in ${ms} ms, lowest cosine similarity ${lowest.toFixed(5)} to ${reference.source}`,
+          lowest >= 0.99 ? 'pass' : 'fail',
+        );
+        document.title = `SemanticEmbedder ${lowest >= 0.99 ? 'PASS' : 'FAIL'}`;
+      } catch (error) {
+        line(`FAIL: ${error.name}: ${error.message}`, 'fail');
+        document.title = 'SemanticEmbedder FAIL';
+      }
+    </script>
+  </body>
+</html>
