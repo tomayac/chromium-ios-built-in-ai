@@ -459,8 +459,11 @@ login, and builds with the remote build service that `release.gn` turns on.
 
 ## Weekly releases
 
-A launchd job on the Mac that builds the apps runs `ios-tools/auto_release.sh`
-every Monday at 10:00, and launchd catches up on a run the Mac slept through.
+A launchd job on the Mac that builds the apps opens Terminal every Monday at
+10:00 to run `ios-tools/auto_release.sh`, and launchd catches up on a run the
+Mac slept through. It goes through Terminal because macOS does not let a
+background job read `~/Documents` or the SanDisk volume; Terminal has its own
+access to both, which `--check` asks for once.
 The script sets up its own environment, so it also works pasted into any
 terminal, keeps the Mac awake while it builds, and logs to the SanDisk volume.
 It runs `catch_up.py`, which does nothing when no newer Chrome Stable is out. If
@@ -470,6 +473,7 @@ an issue they opened themselves.
 
 ```sh
 ios-tools/install_weekly_release.sh            # Install or update the job.
+ios-tools/install_weekly_release.sh --check    # Ask for Terminal's access.
 ios-tools/install_weekly_release.sh --remove   # Uninstall it.
 ```
 
