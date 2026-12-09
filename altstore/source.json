@@ -21,6 +21,15 @@
       ],
       "versions": [
         {
+          "version": "159.8154.57",
+          "buildVersion": "159.0.8154.57",
+          "date": "2026-12-09",
+          "localizedDescription": "Catches up with Chrome 159.0.8154.57.",
+          "downloadURL": "https://github.com/tomayac/chromium-ios-built-in-ai/releases/download/v159.0.8154.57/BuiltInAIBrowser-159.0.8154.57.ipa",
+          "size": 79812318,
+          "minOSVersion": "18.0"
+        },
+        {
           "version": "158.8127.86",
           "buildVersion": "158.0.8127.86",
           "date": "2026-12-02",
@@ -98,6 +107,15 @@
         "https://tomayac.github.io/chromium-ios-built-in-ai/altstore/screenshot-blink-2.png"
       ],
       "versions": [
+        {
+          "version": "159.8154.57",
+          "buildVersion": "159.0.8154.57",
+          "date": "2026-12-09",
+          "localizedDescription": "Catches up with Chrome 159.0.8154.57.",
+          "downloadURL": "https://github.com/tomayac/chromium-ios-built-in-ai/releases/download/v159.0.8154.57/BuiltInAIBrowserBlink-159.0.8154.57.ipa",
+          "size": 141150482,
+          "minOSVersion": "26.0"
+        },
         {
           "version": "158.8127.86",
           "buildVersion": "158.0.8127.86",
