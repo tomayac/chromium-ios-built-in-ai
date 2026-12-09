@@ -32,6 +32,7 @@ import shutil
 import subprocess
 import sys
 import time
+import urllib.error
 import urllib.request
 import tempfile
 import zipfile
@@ -81,7 +82,13 @@ def download_package(adp_id, timeout=1800):
   altstore('POST', '/adps', {'adpID': adp_id})
   started = time.time()
   while time.time() - started < timeout:
-    status = altstore('GET', f'/adps/{adp_id}')
+    try:
+      status = altstore('GET', f'/adps/{adp_id}')
+    except urllib.error.HTTPError as error:
+      # Right after the POST, AltStore may not know the package yet.
+      if error.code != 404:
+        raise
+      status = {'status': 'not registered yet'}
     if status.get('downloadURL'):
       print('Downloading the package from AltStore.')
       download = urllib.request.Request(status['downloadURL'],
