@@ -40,12 +40,12 @@
       "marketplaceID": "6824947028",
       "versions": [
         {
-          "version": "157.8092.0",
-          "buildVersion": "157.8092.4",
-          "date": "2026-11-04",
-          "localizedDescription": "",
-          "downloadURL": "https://tomayac.github.io/chromium-ios-built-in-ai/altstore/pal/157.8092.4/manifest.json",
-          "size": 82582719
+          "version": "158.8127.35",
+          "buildVersion": "158.8127.4",
+          "date": "2026-12-09",
+          "localizedDescription": "Catches up with Chrome 158.0.8127.35.",
+          "downloadURL": "https://tomayac.github.io/chromium-ios-built-in-ai/altstore/pal/158.8127.4/manifest.json",
+          "size": 83320945
         }
       ]
     }
