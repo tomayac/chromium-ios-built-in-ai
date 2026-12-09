@@ -4346,7 +4346,7 @@ index 0000000000000..168735bf95d45
 +
 +}  // namespace built_in_ai
 diff --git a/ios/chrome/browser/web/model/BUILD.gn b/ios/chrome/browser/web/model/BUILD.gn
-index a9d9f47b308cd..da806a2e0ec73 100644
+index deb459f455d94..d765b5df91300 100644
 --- a/ios/chrome/browser/web/model/BUILD.gn
 +++ b/ios/chrome/browser/web/model/BUILD.gn
 @@ -2,6 +2,7 @@
@@ -4357,7 +4357,7 @@ index a9d9f47b308cd..da806a2e0ec73 100644
  import("//base/allocator/allocator.gni")
  import("//ios/web/public/js_messaging/optimize_js.gni")
  
-@@ -396,6 +397,13 @@ source_set("web_internal") {
+@@ -410,6 +411,13 @@ source_set("web_internal") {
      deps += [ "//components/heap_profiling/in_process" ]
    }
  
@@ -4386,10 +4386,10 @@ index 3eb0c2ee6246e..0179573a81890 100644
   private:
    // Reference to a view that is attached to a window.
 diff --git a/ios/chrome/browser/web/model/chrome_web_client.mm b/ios/chrome/browser/web/model/chrome_web_client.mm
-index dd7e1695fe6e0..85d438c9c2e39 100644
+index c41129df6349a..435e84c18f9c6 100644
 --- a/ios/chrome/browser/web/model/chrome_web_client.mm
 +++ b/ios/chrome/browser/web/model/chrome_web_client.mm
-@@ -70,6 +70,10 @@
+@@ -71,6 +71,10 @@
  #import "ios/chrome/browser/ntp/model/new_tab_page_tab_helper.h"
  #import "ios/chrome/browser/built_in_ai/model/built_in_ai_java_script_feature.h"
  #import "ios/chrome/browser/built_in_ai/model/features.h"
@@ -4400,7 +4400,7 @@ index dd7e1695fe6e0..85d438c9c2e39 100644
  #import "ios/chrome/browser/permissions/model/features.h"
  #import "ios/chrome/browser/permissions/model/geolocation_api_usage_java_script_feature.h"
  #import "ios/chrome/browser/permissions/model/media_api_usage_java_script_feature.h"
-@@ -341,9 +345,24 @@ void ChromeWebClient::InitializeFieldTrialAndFeatureList() {
+@@ -344,9 +348,24 @@ bool WillHandleWebBrowserJavascriptURLs(GURL* url, web::BrowserState*) {
    main_parts_ = std::make_unique<IOSChromeMainParts>(
        *base::CommandLine::ForCurrentProcess());
    main_parts_->InitializeFieldTrialAndFeatureList();
@@ -4573,7 +4573,7 @@ index d174078e08c49..71cbf0f93429b 100644
  IOSBrowserMainParts::IOSBrowserMainParts() {
    parts_ = web::GetWebClient()->CreateWebMainParts();
  }
-@@ -42,7 +87,24 @@ int IOSBrowserMainParts::PostCreateThreads() {
+@@ -42,7 +87,24 @@
  
  int IOSBrowserMainParts::PreMainMessageLoopRun() {
    parts_->PreMainMessageLoopRun();

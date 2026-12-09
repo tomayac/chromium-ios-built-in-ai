@@ -13,12 +13,12 @@ embedded a framework such as LiteRT-LM's.
  1 file changed, 2 insertions(+)
 
 diff --git a/build/config/apple/codesign.py b/build/config/apple/codesign.py
-index fbb7c2f4455e6..468a370df035b 100644
+index 009d24f107c24..3e1a3514435a8 100644
 --- a/build/config/apple/codesign.py
 +++ b/build/config/apple/codesign.py
-@@ -607,6 +607,8 @@ def InstallSystemFramework(framework_path, bundle_path, args):
-             shutil.rmtree(installed_framework_path)
-         shutil.copytree(framework_path, installed_framework_path)
+@@ -623,6 +623,8 @@ def InstallSystemFramework(framework_path, bundle_path, args):
+             dirs_exist_ok=True,
+         )
  
 +    if args.no_signature:
 +        return

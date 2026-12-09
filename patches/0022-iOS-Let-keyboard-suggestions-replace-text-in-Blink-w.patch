@@ -31,7 +31,7 @@ index 53f77b62ff1e5..7ebe4feffa199 100644
  #include "base/apple/foundation_util.h"
  #include "base/strings/sys_string_conversions.h"
  #include "components/input/native_web_keyboard_event.h"
-@@ -27,55 +29,105 @@ NSString* const kDoneAccessoryImageName = @"checkmark";
+@@ -27,55 +29,105 @@
  }  // namespace
  
  #pragma mark - BETextPosition
@@ -149,7 +149,7 @@ index 53f77b62ff1e5..7ebe4feffa199 100644
  }
  @end
  
-@@ -136,6 +188,9 @@ NSString* const kDoneAccessoryImageName = @"checkmark";
+@@ -136,6 +188,9 @@ - (instancetype)initWithWidget:
      text_interaction_ = [[BETextInteraction alloc] init];
      [self addInteraction:text_interaction_];
  #endif
@@ -159,7 +159,7 @@ index 53f77b62ff1e5..7ebe4feffa199 100644
      self.multipleTouchEnabled = YES;
      self.autoresizingMask =
          UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
-@@ -1189,11 +1244,27 @@ NSString* const kDoneAccessoryImageName = @"checkmark";
+@@ -1189,11 +1244,27 @@ - (void)setMarkedTextStyle:(NSDictionary*)styleDictionary {
  }
  
  - (UITextPosition*)beginningOfDocument {
@@ -189,7 +189,7 @@ index 53f77b62ff1e5..7ebe4feffa199 100644
  }
  
  - (BOOL)hasText {
-@@ -1237,17 +1308,58 @@ NSString* const kDoneAccessoryImageName = @"checkmark";
+@@ -1237,17 +1308,58 @@ - (void)setSelectedTextRange:(UITextRange*)range {
  
  - (UITextRange*)selectedTextRange {
    auto* region = [self selectionRegion];
@@ -249,7 +249,7 @@ index 53f77b62ff1e5..7ebe4feffa199 100644
  }
  
  - (void)setMarkedText:(nullable NSString*)markedText
-@@ -1277,34 +1389,76 @@ NSString* const kDoneAccessoryImageName = @"checkmark";
+@@ -1277,34 +1389,76 @@ - (void)setMarkedText:(nullable NSString*)markedText
  
  - (nullable UITextRange*)textRangeFromPosition:(UITextPosition*)fromPosition
                                      toPosition:(UITextPosition*)toPosition {
@@ -330,7 +330,7 @@ index 53f77b62ff1e5..7ebe4feffa199 100644
    return nil;
  }
  
-@@ -1326,9 +1480,17 @@ NSString* const kDoneAccessoryImageName = @"checkmark";
+@@ -1326,9 +1480,17 @@ - (void)setBaseWritingDirection:(NSWritingDirection)writingDirection
  
  - (CGRect)caretRectForPosition:(UITextPosition*)position {
    BETextPosition* be_position = base::apple::ObjCCast<BETextPosition>(position);

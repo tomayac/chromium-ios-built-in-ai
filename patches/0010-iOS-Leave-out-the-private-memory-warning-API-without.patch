@@ -39,7 +39,7 @@ index d8b02d8296d47..4a2e07447af0e 100644
  #import "ios/chrome/browser/memory/model/memory_metrics.h"
  #import "ios/chrome/browser/shared/ui/util/uikit_ui_util.h"
  
-@@ -110,10 +112,11 @@ const CGFloat kPadding = 10;
+@@ -110,10 +112,11 @@ - (void)addSubviews {
                 usingLabel:_dirtyVirtualMemoryLabel];
  
  // Since _performMemoryWarning is a private API it can't be compiled into
@@ -53,7 +53,7 @@ index d8b02d8296d47..4a2e07447af0e 100644
  #pragma clang diagnostic push
  #pragma clang diagnostic ignored "-Wundeclared-selector"
    [self addButtonWithTitle:@"Trigger Memory Warning"
-@@ -121,7 +124,7 @@ const CGFloat kPadding = 10;
+@@ -121,7 +124,7 @@ - (void)addSubviews {
                      action:@selector(_performMemoryWarning)
                  withOrigin:[self originForSubviewAtIndex:index++]];
  #pragma clang diagnostic pop
@@ -62,7 +62,7 @@ index d8b02d8296d47..4a2e07447af0e 100644
  
    // Display a text input to set the amount of artificial memory bloat and a
    // button to reset the bloat to zero.
-@@ -138,10 +141,11 @@ const CGFloat kPadding = 10;
+@@ -138,10 +141,11 @@ - (void)addSubviews {
    [self updateBloat];
  
  // Since _performMemoryWarning is a private API it can't be compiled into
@@ -76,7 +76,7 @@ index d8b02d8296d47..4a2e07447af0e 100644
    // Display a text input to control the rate of continuous memory warnings.
    _continuousMemoryWarningField =
        [[UITextField alloc] initWithFrame:CGRectZero];
-@@ -151,7 +155,7 @@ const CGFloat kPadding = 10;
+@@ -151,7 +155,7 @@ - (void)addSubviews {
               inputAction:@selector(updateMemoryWarningInterval)
                   atIndex:index++];
    [_continuousMemoryWarningField setText:@"0.0"];
@@ -85,7 +85,7 @@ index d8b02d8296d47..4a2e07447af0e 100644
  
    // Display a text input to control the refresh rate of the memory debugger.
    _refreshField = [[UITextField alloc] initWithFrame:CGRectZero];
-@@ -476,10 +480,11 @@ const CGFloat kPadding = 10;
+@@ -476,10 +480,11 @@ - (void)updateRefreshInterval {
  #pragma mark Memory warning interval methods
  
  // Since _performMemoryWarning is a private API it can't be compiled into
@@ -99,7 +99,7 @@ index d8b02d8296d47..4a2e07447af0e 100644
  - (void)updateMemoryWarningInterval {
    [_memoryWarningTimer invalidate];
    double timerValue;
-@@ -515,7 +520,7 @@ const CGFloat kPadding = 10;
+@@ -515,7 +520,7 @@ - (void)updateMemoryWarningInterval {
                                        repeats:YES];
  #pragma clang diagnostic push
  }

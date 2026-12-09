@@ -46,10 +46,10 @@ the code, and `base` passes it on to everything that uses it.
  24 files changed, 204 insertions(+), 57 deletions(-)
 
 diff --git a/base/BUILD.gn b/base/BUILD.gn
-index c71d7a643405a..daa7f2acd3dba 100644
+index 76fb572811d09..8f21d33c5a33c 100644
 --- a/base/BUILD.gn
 +++ b/base/BUILD.gn
-@@ -1155,7 +1155,6 @@ component("base") {
+@@ -1167,7 +1167,6 @@ component("base") {
      "//base/third_party/superfasthash",
      "//build:blink_buildflags",
      "//build:branding_buildflags",
@@ -57,7 +57,7 @@ index c71d7a643405a..daa7f2acd3dba 100644
      "//build/config/compiler:compiler_buildflags",
      "//third_party/modp_b64",
    ]
-@@ -1199,6 +1198,9 @@ component("base") {
+@@ -1211,6 +1210,9 @@ component("base") {
      "//base/numerics",
      "//base/third_party/icu",
      "//build:chromecast_buildflags",
@@ -67,7 +67,7 @@ index c71d7a643405a..daa7f2acd3dba 100644
      "//build:robolectric_buildflags",
      "//third_party/abseil-cpp:absl",
    ]
-@@ -2379,7 +2381,7 @@ component("base") {
+@@ -2390,7 +2392,7 @@ component("base") {
          "message_loop/message_pump_kqueue.cc",
          "message_loop/message_pump_kqueue.h",
        ]
@@ -189,7 +189,7 @@ index f2fc462c9b6a7..e5a3f93ced11a 100644
  #import <BrowserEngineKit/BrowserEngineKit.h>
  #endif
  
-@@ -236,7 +237,7 @@ blink::WebKeyboardEvent WebKeyboardEventBuilder::Build(gfx::NativeEvent event) {
+@@ -236,7 +237,7 @@ bool IsSystemKeyEvent(const blink::WebKeyboardEvent& event) {
    ui::KeyboardCode key_code;
    NSString* key_characters;
    UIKeyModifierFlags flags;
@@ -199,10 +199,10 @@ index f2fc462c9b6a7..e5a3f93ced11a 100644
    CHECK(press);
  
 diff --git a/content/browser/BUILD.gn b/content/browser/BUILD.gn
-index 5beda3489b369..a25c906f964b7 100644
+index 0666c02290887..05bf89028c681 100644
 --- a/content/browser/BUILD.gn
 +++ b/content/browser/BUILD.gn
-@@ -2833,7 +2833,6 @@ source_set("browser") {
+@@ -2826,7 +2826,6 @@ source_set("browser") {
  
      if (target_platform == "iphoneos") {
        sources += [
@@ -210,7 +210,7 @@ index 5beda3489b369..a25c906f964b7 100644
          "date_time_chooser/ios/date_time_chooser_coordinator.h",
          "date_time_chooser/ios/date_time_chooser_coordinator.mm",
          "date_time_chooser/ios/date_time_chooser_delegate.h",
-@@ -2845,12 +2844,20 @@ source_set("browser") {
+@@ -2838,12 +2837,20 @@ source_set("browser") {
          "date_time_chooser/ios/date_time_chooser_util.mm",
          "date_time_chooser/ios/date_time_chooser_view_controller.h",
          "date_time_chooser/ios/date_time_chooser_view_controller.mm",
@@ -235,10 +235,10 @@ index 5beda3489b369..a25c906f964b7 100644
        sources += [
          "child_process_launcher_helper_tvos.mm",
 diff --git a/content/browser/renderer_host/render_widget_host_view_ios.mm b/content/browser/renderer_host/render_widget_host_view_ios.mm
-index dd68b87d3fe38..4ff57f381d95b 100644
+index 980095025eac1..948840e8d0142 100644
 --- a/content/browser/renderer_host/render_widget_host_view_ios.mm
 +++ b/content/browser/renderer_host/render_widget_host_view_ios.mm
-@@ -850,7 +850,7 @@ void RenderWidgetHostViewIOS::OnUpdateTextInputStateCalled(
+@@ -859,7 +859,7 @@ bool IsTesting() {
  void RenderWidgetHostViewIOS::OnTextSelectionChanged(
      TextInputManager* text_input_manager,
      RenderWidgetHostViewBase* updated_view) {
@@ -247,7 +247,7 @@ index dd68b87d3fe38..4ff57f381d95b 100644
    CHECK_EQ(GetTextInputManager(), text_input_manager,
             base::NotFatalUntil::M158);
    const TextInputManager::TextSelection* selection =
-@@ -888,7 +888,7 @@ void RenderWidgetHostViewIOS::OnTextSelectionChanged(
+@@ -897,7 +897,7 @@ bool IsTesting() {
  void RenderWidgetHostViewIOS::OnSelectionBoundsChanged(
      TextInputManager* text_input_manager,
      RenderWidgetHostViewBase* updated_view) {
@@ -332,7 +332,7 @@ index 122735282a3cf..53f77b62ff1e5 100644
  static void* kObservingContext = &kObservingContext;
  
  namespace {
-@@ -128,9 +131,11 @@ NSString* const kDoneAccessoryImageName = @"checkmark";
+@@ -128,9 +131,11 @@ - (instancetype)initWithWidget:
    self = [self init];
    if (self) {
      _view = view;
@@ -344,7 +344,7 @@ index 122735282a3cf..53f77b62ff1e5 100644
      self.multipleTouchEnabled = YES;
      self.autoresizingMask =
          UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
-@@ -392,9 +397,11 @@ NSString* const kDoneAccessoryImageName = @"checkmark";
+@@ -392,9 +397,11 @@ - (void)keyboardWillChangeFrame:(NSNotification*)notification {
    _view->OnKeyboardVisibilityChanged();
  }
  
@@ -356,7 +356,7 @@ index 122735282a3cf..53f77b62ff1e5 100644
  
  - (void)updateView:(UIScrollView*)view {
    [view addSubview:self];
-@@ -490,9 +497,11 @@ NSString* const kDoneAccessoryImageName = @"checkmark";
+@@ -490,9 +497,11 @@ - (UIView*)unscaledView {
    return self;
  }
  
@@ -368,7 +368,7 @@ index 122735282a3cf..53f77b62ff1e5 100644
  
  - (id<UITextInputDelegate>)inputDelegate {
    return nil;
-@@ -501,9 +510,11 @@ NSString* const kDoneAccessoryImageName = @"checkmark";
+@@ -501,9 +510,11 @@ - (UIView*)unscaledView {
  - (void)setInputDelegate:(id<UITextInputDelegate>)inputDelegate {
  }
  
@@ -380,7 +380,7 @@ index 122735282a3cf..53f77b62ff1e5 100644
  
  - (UIView*)textInputView {
    return self;
-@@ -549,9 +560,11 @@ NSString* const kDoneAccessoryImageName = @"checkmark";
+@@ -549,9 +560,11 @@ - (CGRect)selectionClipRect {
    return CGRectMake(rect->x(), rect->y(), rect->width(), rect->height());
  }
  
@@ -392,7 +392,7 @@ index 122735282a3cf..53f77b62ff1e5 100644
  
  - (void)handleEditCommands:(const std::vector<std::string>&)commands {
    CHECK(_view);
-@@ -732,6 +745,7 @@ NSString* const kDoneAccessoryImageName = @"checkmark";
+@@ -732,6 +745,7 @@ - (BOOL)shouldInsertCharacter:(const blink::WebKeyboardEvent&)webKeyboardEvent {
    return YES;
  }
  
@@ -400,7 +400,7 @@ index 122735282a3cf..53f77b62ff1e5 100644
  - (void)handleKeyEntry:(BEKeyEntry*)entry
      withCompletionHandler:
          (void (^)(BEKeyEntry* theEvent, BOOL wasHandled))completionHandler {
-@@ -769,10 +783,13 @@ NSString* const kDoneAccessoryImageName = @"checkmark";
+@@ -769,10 +783,13 @@ - (void)handleKeyEntry:(BEKeyEntry*)entry
    }
    completionHandler(entry, YES);
  }
@@ -414,7 +414,7 @@ index 122735282a3cf..53f77b62ff1e5 100644
  
  - (std::vector<std::string>)
      deleteSelectionCommands:(UITextStorageDirection)direction
-@@ -838,6 +855,7 @@ NSString* const kDoneAccessoryImageName = @"checkmark";
+@@ -838,6 +855,7 @@ - (BOOL)replaceText:(NSString*)originalText
    return YES;
  }
  
@@ -422,7 +422,7 @@ index 122735282a3cf..53f77b62ff1e5 100644
  - (void)replaceText:(NSString*)originalText
               withText:(NSString*)replacementText
                options:(BETextReplacementOptions)options
-@@ -851,11 +869,14 @@ NSString* const kDoneAccessoryImageName = @"checkmark";
+@@ -851,11 +869,14 @@ - (void)replaceText:(NSString*)originalText
    // TODO: bug 388320178 - still don't know what to do with this.
    completionHandler(@[]);
  }
@@ -437,7 +437,7 @@ index 122735282a3cf..53f77b62ff1e5 100644
  
  - (void)requestTextRectsForString:(NSString*)input
              withCompletionHandler:
-@@ -916,6 +937,7 @@ NSString* const kDoneAccessoryImageName = @"checkmark";
+@@ -916,6 +937,7 @@ - (void)replaceSelectedText:(NSString*)text
                     withText:(NSString*)replacementText {
  }
  
@@ -445,7 +445,7 @@ index 122735282a3cf..53f77b62ff1e5 100644
  - (void)updateCurrentSelectionTo:(CGPoint)point
                       fromGesture:(BEGestureType)gestureType
                           inState:(UIGestureRecognizerState)state {
-@@ -925,14 +947,18 @@ NSString* const kDoneAccessoryImageName = @"checkmark";
+@@ -925,14 +947,18 @@ - (void)updateCurrentSelectionTo:(CGPoint)point
    _view->host()->delegate()->MoveRangeSelectionExtent(
        gfx::Point(point.x, point.y));
  }
@@ -464,7 +464,7 @@ index 122735282a3cf..53f77b62ff1e5 100644
  - (void)adjustSelectionBoundaryToPoint:(CGPoint)point
                              touchPhase:(BESelectionTouchPhase)touch
                             baseIsStart:(BOOL)boundaryIsStart
-@@ -984,12 +1010,15 @@ NSString* const kDoneAccessoryImageName = @"checkmark";
+@@ -984,12 +1010,15 @@ - (void)adjustSelectionBoundaryToPoint:(CGPoint)point
                                             touchPhase:touch
                                                  flags:flags];
  }
@@ -480,7 +480,7 @@ index 122735282a3cf..53f77b62ff1e5 100644
  
  - (void)selectWordForReplacement {
  }
-@@ -1048,15 +1077,19 @@ NSString* const kDoneAccessoryImageName = @"checkmark";
+@@ -1048,15 +1077,19 @@ - (void)selectPositionAtPoint:(CGPoint)point
    completionHandler();
  }
  
@@ -500,7 +500,7 @@ index 122735282a3cf..53f77b62ff1e5 100644
  
  - (void)moveByOffset:(NSInteger)offset {
  }
-@@ -1085,11 +1118,13 @@ NSString* const kDoneAccessoryImageName = @"checkmark";
+@@ -1085,11 +1118,13 @@ - (BOOL)isPointNearMarkedText:(CGPoint)point {
    return YES;
  }
  
@@ -514,7 +514,7 @@ index 122735282a3cf..53f77b62ff1e5 100644
  
  - (void)willInsertFinalDictationResult {
  }
-@@ -1101,17 +1136,23 @@ NSString* const kDoneAccessoryImageName = @"checkmark";
+@@ -1101,17 +1136,23 @@ - (void)replaceDictatedText:(NSString*)oldText withText:(NSString*)newText {
  - (void)didInsertFinalDictationResult {
  }
  
@@ -538,7 +538,7 @@ index 122735282a3cf..53f77b62ff1e5 100644
  
  - (void)insertTextPlaceholderWithSize:(CGSize)size
                      completionHandler:
-@@ -1123,8 +1164,10 @@ NSString* const kDoneAccessoryImageName = @"checkmark";
+@@ -1123,8 +1164,10 @@ - (void)removeTextPlaceholder:(UITextPlaceholder*)placeholder
              completionHandler:(void (^)(void))completionHandler {
  }
  
@@ -549,7 +549,7 @@ index 122735282a3cf..53f77b62ff1e5 100644
  
  - (void)autoscrollToPoint:(CGPoint)point {
    _view->StartAutoscrollForSelectionToPoint(gfx::PointF(point.x, point.y));
-@@ -1389,7 +1432,9 @@ NSString* const kDoneAccessoryImageName = @"checkmark";
+@@ -1389,7 +1432,9 @@ - (CGRect)firstRectForRange:(UITextRange*)range {
  
  - (void)onUpdateTextInputState:(const ui::mojom::TextInputState&)state
                      withBounds:(CGRect)bounds {
@@ -719,7 +719,7 @@ index c02ab8e9b6d2e..a39a8052d11f4 100644
  #endif
  
  #if BUILDFLAG(SKIA_USE_DAWN)
-@@ -125,7 +129,7 @@ ImageTransportSurfaceOverlayMacEGL::ImageTransportSurfaceOverlayMacEGL(
+@@ -125,7 +129,7 @@ void BufferPresented(base::WeakPtr<gpu::ImageTransportSurfaceOverlayMacEGL>
        !av_disabled_at_command_line, std::move(buffer_presented_callback),
        std::move(gl_make_current_callback), GetMTLDevice(context_state));
  
@@ -728,7 +728,7 @@ index c02ab8e9b6d2e..a39a8052d11f4 100644
    // The BELayerHierarchy needs to be created on a thread that supports
    // libdispatch, so we proxy over to the main dispatch queue to do that.
    CALayer* root_ca_layer = ca_layer_tree_coordinator_->root_ca_layer();
-@@ -142,6 +146,14 @@ ImageTransportSurfaceOverlayMacEGL::ImageTransportSurfaceOverlayMacEGL(
+@@ -142,6 +146,14 @@ void BufferPresented(base::WeakPtr<gpu::ImageTransportSurfaceOverlayMacEGL>
    CHECK(transport);
    transport->ForwardBELayerHierarchyToBrowser(surface_handle,
                                                ipc_representation);
@@ -743,7 +743,7 @@ index c02ab8e9b6d2e..a39a8052d11f4 100644
  #endif
  }
  
-@@ -163,7 +175,7 @@ ImageTransportSurfaceOverlayMacEGL::ImageTransportSurfaceOverlayMacEGL(
+@@ -163,7 +175,7 @@ void BufferPresented(base::WeakPtr<gpu::ImageTransportSurfaceOverlayMacEGL>
  ImageTransportSurfaceOverlayMacEGL::~ImageTransportSurfaceOverlayMacEGL() {
    ca_layer_tree_coordinator_.reset();
  
@@ -753,7 +753,7 @@ index c02ab8e9b6d2e..a39a8052d11f4 100644
    // dropping the member var ref. Do this before dispatch_async() to avoid a
    // dealloc race between the block and the member var releasing the last ref.
 diff --git a/ui/accelerated_widget_mac/BUILD.gn b/ui/accelerated_widget_mac/BUILD.gn
-index 769f4f355db31..25742ba07a398 100644
+index 373ec3dd4fad7..a1d6f2ad7c933 100644
 --- a/ui/accelerated_widget_mac/BUILD.gn
 +++ b/ui/accelerated_widget_mac/BUILD.gn
 @@ -38,7 +38,7 @@ component("accelerated_widget_mac") {
@@ -816,7 +816,7 @@ index fc2f2cd673f9c..5edef9c458b41 100644
  #include "ui/accelerated_widget_mac/be_layer_hierarchy_host.h"
  #endif
  
-@@ -22,6 +22,9 @@ WidgetToSinkProviderMap() {
+@@ -22,6 +22,9 @@
  
  @implementation CALayerFrameSinkProvider {
    uint64_t _view_handle;
@@ -826,7 +826,7 @@ index fc2f2cd673f9c..5edef9c458b41 100644
  }
  
  - (ui::CALayerFrameSink*)frameSink {
-@@ -53,9 +56,23 @@ WidgetToSinkProviderMap() {
+@@ -53,9 +56,23 @@ + (CALayerFrameSinkProvider*)lookupByHandle:(uint64_t)viewHandle {
    }
    return found->second;
  }

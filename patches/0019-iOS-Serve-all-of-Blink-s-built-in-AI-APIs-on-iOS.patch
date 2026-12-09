@@ -21,9 +21,9 @@ it is open.
  .../browser/built_in_ai/model/blink/BUILD.gn  |  27 ++
  .../browser/built_in_ai/model/blink/DEPS      |   5 +
  .../model/blink/built_in_ai_manager.h         |   5 +
- .../model/blink/built_in_ai_manager.mm        | 365 +++++++++++++++---
+ .../model/blink/built_in_ai_manager.mm        | 374 +++++++++++++++---
  .../built_in_ai/model/blink/prompt_task.h     |  96 +++++
- .../built_in_ai/model/blink/prompt_task.mm    | 258 +++++++++++++
+ .../built_in_ai/model/blink/prompt_task.mm    | 258 ++++++++++++
  .../built_in_ai/model/blink/task_prompts.h    |  20 +
  .../built_in_ai/model/blink/translation.h     |  31 ++
  .../built_in_ai/model/blink/translation.mm    | 232 +++++++++++
@@ -34,7 +34,7 @@ it is open.
  ios/web/content/init/DEPS                     |   2 +
  .../content/init/ios_content_browser_client.h |  13 +
  .../ios_content_browser_client_interfaces.mm  |  19 +
- 17 files changed, 1052 insertions(+), 50 deletions(-)
+ 17 files changed, 1061 insertions(+), 50 deletions(-)
  create mode 100644 ios/chrome/browser/built_in_ai/model/blink/.gitignore
  create mode 100644 ios/chrome/browser/built_in_ai/model/blink/prompt_task.h
  create mode 100644 ios/chrome/browser/built_in_ai/model/blink/prompt_task.mm
@@ -138,7 +138,7 @@ index e5282bf586a5a..4566b5fbbf7f2 100644
  
  #endif  // IOS_CHROME_BROWSER_BUILT_IN_AI_MODEL_BLINK_BUILT_IN_AI_MANAGER_H_
 diff --git a/ios/chrome/browser/built_in_ai/model/blink/built_in_ai_manager.mm b/ios/chrome/browser/built_in_ai/model/blink/built_in_ai_manager.mm
-index de0f2f288e265..e2bc5ff96fb64 100644
+index de0f2f288e265..12940d252551c 100644
 --- a/ios/chrome/browser/built_in_ai/model/blink/built_in_ai_manager.mm
 +++ b/ios/chrome/browser/built_in_ai/model/blink/built_in_ai_manager.mm
 @@ -4,6 +4,8 @@
@@ -161,17 +161,18 @@ index de0f2f288e265..e2bc5ff96fb64 100644
  #import "mojo/public/cpp/bindings/receiver_set.h"
  #import "mojo/public/cpp/bindings/remote.h"
  #import "mojo/public/cpp/bindings/remote_set.h"
-@@ -35,6 +40,9 @@
+@@ -35,6 +40,10 @@
  #import "third_party/blink/public/mojom/ai/ai_common.mojom.h"
  #import "third_party/blink/public/mojom/ai/ai_language_model.mojom.h"
  #import "third_party/blink/public/mojom/ai/ai_manager.mojom.h"
 +#import "third_party/blink/public/mojom/ai/ai_rewriter.mojom.h"
++#import "third_party/blink/public/mojom/ai/ai_semantic_embedder.mojom.h"
 +#import "third_party/blink/public/mojom/ai/ai_summarizer.mojom.h"
 +#import "third_party/blink/public/mojom/ai/ai_writer.mojom.h"
  #import "third_party/blink/public/mojom/ai/model_streaming_responder.mojom.h"
  #import "third_party/skia/include/core/SkBitmap.h"
  #import "ui/gfx/codec/png_codec.h"
-@@ -104,35 +112,6 @@ base::DictValue EngineOptions(
+@@ -104,35 +113,6 @@
    return result;
  }
  
@@ -207,7 +208,7 @@ index de0f2f288e265..e2bc5ff96fb64 100644
  // 16-bit PCM WAV of Blink's float samples, which come interleaved.
  std::vector<uint8_t> ToWav(const on_device_model::mojom::AudioData& audio) {
    const uint32_t channels = base::checked_cast<uint32_t>(audio.channel_count);
-@@ -222,6 +201,259 @@ std::optional<base::DictValue> ToEngineMessage(
+@@ -222,6 +202,259 @@ ModelStreamingResponseStatus ToStatus(const EngineClient::Error& error) {
    return message;
  }
  
@@ -467,7 +468,7 @@ index de0f2f288e265..e2bc5ff96fb64 100644
  class BuiltInAIManagerImpl;
  
  // One `LanguageModel` session. Blink sends its prompts one turn at a time and
-@@ -374,19 +606,28 @@ class BuiltInAIManagerImpl : public blink::mojom::AIManager {
+@@ -374,19 +607,28 @@ void CreateLanguageModel(
  
    void CanCreateSummarizer(blink::mojom::AISummarizerCreateOptionsPtr options,
                             CanCreateSummarizerCallback callback) override {
@@ -503,7 +504,7 @@ index de0f2f288e265..e2bc5ff96fb64 100644
    }
  
    void GetLanguageModelParams(
-@@ -400,35 +641,48 @@ class BuiltInAIManagerImpl : public blink::mojom::AIManager {
+@@ -400,35 +642,48 @@ void GetLanguageModelParams(
  
    void CanCreateWriter(blink::mojom::AIWriterCreateOptionsPtr options,
                         CanCreateWriterCallback callback) override {
@@ -565,7 +566,36 @@ index de0f2f288e265..e2bc5ff96fb64 100644
    }
  
    void CanCreateProofreader(blink::mojom::AIProofreaderCreateOptionsPtr options,
-@@ -491,6 +745,9 @@ class BuiltInAIManagerImpl : public blink::mojom::AIManager {
+@@ -450,6 +705,7 @@ void CreateProofreader(
+   }
+ 
+   void CanCreateSemanticEmbedder(
++      blink::mojom::AISemanticEmbedderCreateOptionsPtr options,
+       CanCreateSemanticEmbedderCallback callback) override {
+     std::move(callback).Run(
+         ModelAvailabilityCheckResult::kUnavailableFeatureNotEnabled);
+@@ -457,6 +713,7 @@ void CanCreateSemanticEmbedder(
+   void CreateSemanticEmbedder(
+       mojo::PendingRemote<blink::mojom::AIManagerCreateSemanticEmbedderClient>
+           client,
++      blink::mojom::AISemanticEmbedderCreateOptionsPtr options,
+       mojo::PendingRemote<on_device_model::mojom::DownloadObserver> monitor)
+       override {
+     mojo::Remote<blink::mojom::AIManagerCreateSemanticEmbedderClient>(
+@@ -465,6 +722,12 @@ void CreateSemanticEmbedder(
+             blink::mojom::AIManagerCreateClientError::kUnableToCreateSession);
+   }
+ 
++  // No embedding space is served on iOS, which tells pages the API is off.
++  void GetSupportedEmbeddingSpaces(
++      GetSupportedEmbeddingSpacesCallback callback) override {
++    std::move(callback).Run({});
++  }
++
+   void CanCreateDecisionModel(
+       blink::mojom::AIDecisionModelCreateOptionsPtr options,
+       CanCreateDecisionModelCallback callback) override {
+@@ -491,6 +754,9 @@ void CreateDecisionModel(
    EngineClient engine_;
    mojo::ReceiverSet<blink::mojom::AIManager> receivers_;
    mojo::UniqueReceiverSet<blink::mojom::AILanguageModel> models_;
@@ -575,7 +605,7 @@ index de0f2f288e265..e2bc5ff96fb64 100644
    // Models whose engine session is being created.
    std::vector<std::unique_ptr<LanguageModel>> pending_;
  };
-@@ -779,10 +1036,18 @@ void BindAIManager(mojo::PendingReceiver<blink::mojom::AIManager> receiver) {
+@@ -779,10 +1045,18 @@ void BindAIManager(mojo::PendingReceiver<blink::mojom::AIManager> receiver) {
    BuiltInAIManagerImpl::Get().Bind(std::move(receiver));
  }
  
@@ -1263,10 +1293,10 @@ index 0000000000000..ea2fb9b28f2de
 +
 +}  // namespace built_in_ai
 diff --git a/ios/chrome/browser/web/model/BUILD.gn b/ios/chrome/browser/web/model/BUILD.gn
-index da806a2e0ec73..3b08e31e65df5 100644
+index d765b5df91300..6541a8ed9820c 100644
 --- a/ios/chrome/browser/web/model/BUILD.gn
 +++ b/ios/chrome/browser/web/model/BUILD.gn
-@@ -399,6 +399,7 @@ source_set("web_internal") {
+@@ -413,6 +413,7 @@ source_set("web_internal") {
  
    if (use_blink) {
      deps += [
@@ -1306,7 +1336,7 @@ index c282c5fc9bf52..964c50f2d9b24 100644
  namespace {}  // namespace
  
  IOSChromeMainParts::IOSChromeMainParts(
-@@ -295,6 +302,15 @@ void IOSChromeMainParts::PostCreateThreads() {
+@@ -295,6 +302,15 @@
  void IOSChromeMainParts::PreMainMessageLoopRun() {
    application_context_->PreMainMessageLoopRun();
  
@@ -1323,10 +1353,10 @@ index c282c5fc9bf52..964c50f2d9b24 100644
    base::ThreadPool::PostTask(
        FROM_HERE, {base::MayBlock(), base::TaskPriority::BEST_EFFORT},
 diff --git a/ios/chrome/browser/web/model/chrome_web_client.mm b/ios/chrome/browser/web/model/chrome_web_client.mm
-index 85d438c9c2e39..f4896ff0689b0 100644
+index 435e84c18f9c6..d2d51f3ccaf1c 100644
 --- a/ios/chrome/browser/web/model/chrome_web_client.mm
 +++ b/ios/chrome/browser/web/model/chrome_web_client.mm
-@@ -71,8 +71,11 @@
+@@ -72,8 +72,11 @@
  #import "ios/chrome/browser/built_in_ai/model/built_in_ai_java_script_feature.h"
  #import "ios/chrome/browser/built_in_ai/model/features.h"
  #if BUILDFLAG(USE_BLINK)
@@ -1338,7 +1368,7 @@ index 85d438c9c2e39..f4896ff0689b0 100644
  #endif
  #import "ios/chrome/browser/permissions/model/features.h"
  #import "ios/chrome/browser/permissions/model/geolocation_api_usage_java_script_feature.h"
-@@ -359,6 +362,12 @@ void ChromeWebClient::BindBrowserInterface(
+@@ -362,6 +365,12 @@ bool WillHandleWebBrowserJavascriptURLs(GURL* url, web::BrowserState*) {
    }
    if (auto ai_manager = receiver.As<blink::mojom::AIManager>()) {
      built_in_ai::BindAIManager(std::move(ai_manager));
@@ -1414,7 +1444,7 @@ index 37f6d3a7891f0..aa6aca31739e2 100644
  
  namespace web {
  
-@@ -22,4 +24,21 @@ void IOSContentBrowserClient::BindAIManager(
+@@ -22,4 +24,21 @@
    web::GetWebClient()->BindBrowserInterface(std::move(receiver));
  }
  

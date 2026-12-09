@@ -38,10 +38,10 @@ index 880919097bc74..648d6e063afbe 100644
    ios_enable_share_extension = true
  
 diff --git a/ios/chrome/app/BUILD.gn b/ios/chrome/app/BUILD.gn
-index 66294abeca206..0442c7b3a7b5e 100644
+index 38496c870de6c..d7b89f59461e0 100644
 --- a/ios/chrome/app/BUILD.gn
 +++ b/ios/chrome/app/BUILD.gn
-@@ -907,6 +907,11 @@ ios_framework_bundle("early_partition_alloc_framework") {
+@@ -916,6 +916,11 @@ ios_framework_bundle("early_partition_alloc_framework") {
    ]
  }
  
@@ -53,7 +53,7 @@ index 66294abeca206..0442c7b3a7b5e 100644
  chrome_app("chrome") {
    output_name = chromium_short_name
  
-@@ -998,6 +1003,7 @@ chrome_app("chrome") {
+@@ -1007,6 +1012,7 @@ chrome_app("chrome") {
      "CHROMIUM_BUNDLE_ID=$ios_chromium_bundle_id",
      "CHROMIUM_HANDOFF_ID=$chromium_handoff_id",
      "CHROMIUM_SHORT_NAME=$chromium_short_name",

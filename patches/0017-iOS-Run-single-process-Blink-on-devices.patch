@@ -18,10 +18,10 @@ the app loads pages, and `LanguageModel` answers with Gemma on the GPU.
  3 files changed, 17 insertions(+), 8 deletions(-)
 
 diff --git a/ios/chrome/app/BUILD.gn b/ios/chrome/app/BUILD.gn
-index 0442c7b3a7b5e..318e4e23367f0 100644
+index d7b89f59461e0..d8db86b61a540 100644
 --- a/ios/chrome/app/BUILD.gn
 +++ b/ios/chrome/app/BUILD.gn
-@@ -443,7 +443,8 @@ compile_entitlements("entitlements") {
+@@ -452,7 +452,8 @@ compile_entitlements("entitlements") {
    if (target_environment == "catalyst") {
      entitlements_templates += [ "resources/Environment+Catalyst.entitlements" ]
    }
@@ -35,7 +35,7 @@ diff --git a/ios/web/content/init/ios_browser_main_parts.mm b/ios/web/content/in
 index 71cbf0f93429b..8dc4c5fffa967 100644
 --- a/ios/web/content/init/ios_browser_main_parts.mm
 +++ b/ios/web/content/init/ios_browser_main_parts.mm
-@@ -37,9 +37,9 @@ class TCPServerSocketFactory : public content::DevToolsSocketFactory {
+@@ -37,9 +37,9 @@ explicit TCPServerSocketFactory(uint16_t port) : port_(port) {}
    std::unique_ptr<net::ServerSocket> CreateForHttpServer() override {
      auto socket =
          std::make_unique<net::TCPServerSocket>(nullptr, net::NetLogSource());

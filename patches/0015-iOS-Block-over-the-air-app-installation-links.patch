@@ -18,10 +18,10 @@ itms-apps and itms-beta still open the App Store and TestFlight.
  5 files changed, 34 insertions(+), 3 deletions(-)
 
 diff --git a/ios/chrome/browser/app_launcher/model/app_launcher_browser_agent.mm b/ios/chrome/browser/app_launcher/model/app_launcher_browser_agent.mm
-index 7a842eba48a0e..b6ad0252b793f 100644
+index 2e650af13c0d1..33ab380fe12b4 100644
 --- a/ios/chrome/browser/app_launcher/model/app_launcher_browser_agent.mm
 +++ b/ios/chrome/browser/app_launcher/model/app_launcher_browser_agent.mm
-@@ -125,7 +125,9 @@ void AppLauncherOverlayCallback(
+@@ -130,7 +130,9 @@ void AppLauncherOverlayCallback(
  void LaunchExternalApp(const GURL url,
                         base::OnceCallback<void(bool)> completion,
                         bool user_accepted = true) {
@@ -36,7 +36,7 @@ diff --git a/ios/chrome/browser/app_launcher/model/app_launcher_tab_helper.mm b/
 index 834bd1d8b3346..3e252c47d6ff9 100644
 --- a/ios/chrome/browser/app_launcher/model/app_launcher_tab_helper.mm
 +++ b/ios/chrome/browser/app_launcher/model/app_launcher_tab_helper.mm
-@@ -333,6 +333,12 @@ AppLauncherTabHelper::GetPolicyDecisionAndOptionalAppLaunchRequest(
+@@ -333,6 +333,12 @@ void ExecuteCallbacks(std::vector<base::OnceClosure> callbacks) {
              kNoAppLaunchRequest};
    }
  
@@ -69,7 +69,7 @@ diff --git a/ios/chrome/browser/shared/model/url/url_util.mm b/ios/chrome/browse
 index 1ff07d92559cb..5e7a14cd47679 100644
 --- a/ios/chrome/browser/shared/model/url/url_util.mm
 +++ b/ios/chrome/browser/shared/model/url/url_util.mm
-@@ -140,7 +140,7 @@ NSSet<NSString*>* GetItmsSchemes() {
+@@ -140,7 +140,7 @@ - (void)setCallbackSchemeForTesting:(NSString*)scheme {
                         // There's no evidence that itms-bookss is actually
                         // supported, but over-inclusion costs less than
                         // under-inclusion.
@@ -94,7 +94,7 @@ diff --git a/ios/chrome/browser/shared/model/url/url_util_unittest.mm b/ios/chro
 index ab5f4af3bb36d..5905ea612a79e 100644
 --- a/ios/chrome/browser/shared/model/url/url_util_unittest.mm
 +++ b/ios/chrome/browser/shared/model/url/url_util_unittest.mm
-@@ -117,6 +117,17 @@ TEST_F(ChromeURLUtilTest, GetAllBundleURLSchemes) {
+@@ -117,6 +117,17 @@
    EXPECT_TRUE([schemes containsObject:unittestScheme]);
  }
  
@@ -112,7 +112,7 @@ index ab5f4af3bb36d..5905ea612a79e 100644
  TEST_F(ChromeURLUtilTest, UrlHasAppStoreScheme) {
    EXPECT_TRUE(UrlHasAppStoreScheme(
        GURL("itms://itunes.apple.com/us/app/appname/id123")));
-@@ -130,7 +141,7 @@ TEST_F(ChromeURLUtilTest, UrlHasAppStoreScheme) {
+@@ -130,7 +141,7 @@
        GURL("itms-books://itunes.apple.com/us/app/appname/id123")));
    EXPECT_TRUE(UrlHasAppStoreScheme(
        GURL("itms-bookss://itunes.apple.com/us/app/appname/id123")));

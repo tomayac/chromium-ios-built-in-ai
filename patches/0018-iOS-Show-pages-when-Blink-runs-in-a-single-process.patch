@@ -91,7 +91,7 @@ index 032d70ce65fbc..22c8f740a0197 100644
  };
  #endif
 diff --git a/ui/accelerated_widget_mac/BUILD.gn b/ui/accelerated_widget_mac/BUILD.gn
-index eb90cda4852ca..769f4f355db31 100644
+index 4b8ab883cfaa0..373ec3dd4fad7 100644
 --- a/ui/accelerated_widget_mac/BUILD.gn
 +++ b/ui/accelerated_widget_mac/BUILD.gn
 @@ -39,6 +39,7 @@ component("accelerated_widget_mac") {
@@ -147,7 +147,7 @@ index 432e90797d2d3..fc2f2cd673f9c 100644
  namespace {
  
  std::map<gfx::AcceleratedWidget, CALayerFrameSinkProvider*>&
-@@ -50,3 +54,18 @@ WidgetToSinkProviderMap() {
+@@ -50,3 +54,18 @@ + (CALayerFrameSinkProvider*)lookupByHandle:(uint64_t)viewHandle {
    return found->second;
  }
  @end

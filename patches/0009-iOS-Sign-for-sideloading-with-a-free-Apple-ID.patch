@@ -118,10 +118,10 @@ index 0ee3cd73ddd9f..880919097bc74 100644
    ios_enable_share_extension = true
  
 diff --git a/ios/chrome/app/BUILD.gn b/ios/chrome/app/BUILD.gn
-index c726eb8f0a135..66294abeca206 100644
+index 7ff4bdcf94b75..38496c870de6c 100644
 --- a/ios/chrome/app/BUILD.gn
 +++ b/ios/chrome/app/BUILD.gn
-@@ -430,7 +430,9 @@ tweak_info_plist("info_plist") {
+@@ -439,7 +439,9 @@ tweak_info_plist("info_plist") {
  }
  
  compile_entitlements("entitlements") {
