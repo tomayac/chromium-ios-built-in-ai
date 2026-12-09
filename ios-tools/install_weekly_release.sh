@@ -53,7 +53,13 @@ mkdir -p "${PLIST:h}" "$SUPPORT" "$HOME/Library/Logs"
 cat >"$COMMAND" <<EOF
 #!/bin/zsh
 # The weekly release, which the launchd job $LABEL opens in Terminal.
-"$SCRIPT"
+"$SCRIPT" && {
+  # Closes this window once the shell has exited. After a failure, it stays
+  # open with the log, next to the issue.
+  tty=\$(tty)
+  ( sleep 1; osascript -e "tell application \\"Terminal\\" to close (every window whose tty of selected tab is \\"\$tty\\")" ) &!
+  exit 0
+}
 EOF
 chmod +x "$COMMAND"
 
