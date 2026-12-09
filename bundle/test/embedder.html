@@ -80,30 +80,33 @@
         if (availability === 'unavailable') {
           throw new Error('SemanticEmbedder is unavailable.');
         }
+        const button = document.createElement('button');
+        const monitor = (target) => {
+          target.addEventListener('downloadprogress', (event) => {
+            button.textContent = `Downloading: ${Math.round(
+              event.loaded * 100,
+            )}%`;
+          });
+        };
         let embedder;
-        if (availability === 'available') {
-          embedder = await SemanticEmbedder.create({ embeddingSpace });
-        } else {
-          // Downloading the model needs a tap in Chrome.
-          const button = document.createElement('button');
+        try {
+          // Browsers that download without a tap, such as the polyfill's
+          // native backend, need no button.
+          embedder = await SemanticEmbedder.create({ embeddingSpace, monitor });
+        } catch (error) {
+          if (error.name !== 'NotAllowedError') {
+            throw error;
+          }
+          // Chrome downloads a model only after a tap.
           button.textContent = 'Download the embedding model (223 MB)';
           results.append(button);
           await new Promise((resolve) =>
             button.addEventListener('click', resolve, { once: true }),
           );
           button.disabled = true;
-          embedder = await SemanticEmbedder.create({
-            embeddingSpace,
-            monitor(target) {
-              target.addEventListener('downloadprogress', (event) => {
-                button.textContent = `Downloading: ${Math.round(
-                  event.loaded * 100,
-                )}%`;
-              });
-            },
-          });
-          button.remove();
+          embedder = await SemanticEmbedder.create({ embeddingSpace, monitor });
         }
+        button.remove();
         line(`embedder: ${embedder.embeddingSpace}`);
 
         const reference = await (await fetch('embedder-reference.json')).json();
