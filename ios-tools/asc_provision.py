@@ -102,22 +102,35 @@ class AppStoreConnect:
     self._expires = now + 1200
     return self._token
 
-  def request(self, method, path, body=None):
-    request = urllib.request.Request(
-        API + path,
-        method=method,
-        data=json.dumps(body).encode() if body is not None else None,
-        headers={
-            'Authorization': f'Bearer {self.token()}',
-            'Content-Type': 'application/json',
-        })
-    try:
-      with urllib.request.urlopen(request) as response:
-        text = response.read()
-        return json.loads(text) if text else {}
-    except urllib.error.HTTPError as error:
-      detail = error.read().decode(errors='replace')
-      sys.exit(f'{method} {path}: HTTP {error.code}\n{detail}')
+  def request(self, method, path, body=None, attempts=4):
+    # A dropped connection or a server error is retried for reads, which are
+    # safe to repeat. A write may have taken effect before the connection
+    # dropped, so it is not.
+    retries = attempts if method == 'GET' else 1
+    for attempt in range(1, retries + 1):
+      request = urllib.request.Request(
+          API + path,
+          method=method,
+          data=json.dumps(body).encode() if body is not None else None,
+          headers={
+              'Authorization': f'Bearer {self.token()}',
+              'Content-Type': 'application/json',
+          })
+      try:
+        with urllib.request.urlopen(request, timeout=120) as response:
+          text = response.read()
+          return json.loads(text) if text else {}
+      except urllib.error.HTTPError as error:
+        detail = error.read().decode(errors='replace')
+        if error.code < 500 or attempt == retries:
+          sys.exit(f'{method} {path}: HTTP {error.code}\n{detail}')
+        problem = f'HTTP {error.code}'
+      except (urllib.error.URLError, ConnectionError, TimeoutError) as error:
+        if attempt == retries:
+          raise
+        problem = str(error)
+      print(f'{method} {path}: {problem}; retrying.', flush=True)
+      time.sleep(15 * attempt)
 
   def get(self, path):
     return self.request('GET', path)

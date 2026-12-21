@@ -49,14 +49,25 @@ GITHUB_FILE_LIMIT = 100 * 1000 * 1000
 USER_AGENT = 'chromium-ios-built-in-ai release script'
 
 
-def altstore(method, path, body=None):
-  request = urllib.request.Request(
-      ALTSTORE_API + path, method=method,
-      data=json.dumps(body).encode() if body is not None else None,
-      headers={'Content-Type': 'application/json', 'User-Agent': USER_AGENT})
-  with urllib.request.urlopen(request) as response:
-    text = response.read()
-    return json.loads(text) if text else {}
+def altstore(method, path, body=None, attempts=4):
+  # Reads are retried after a dropped connection, as in `asc_provision.py`.
+  retries = attempts if method == 'GET' else 1
+  for attempt in range(1, retries + 1):
+    request = urllib.request.Request(
+        ALTSTORE_API + path, method=method,
+        data=json.dumps(body).encode() if body is not None else None,
+        headers={'Content-Type': 'application/json', 'User-Agent': USER_AGENT})
+    try:
+      with urllib.request.urlopen(request, timeout=120) as response:
+        text = response.read()
+        return json.loads(text) if text else {}
+    except urllib.error.HTTPError:
+      raise
+    except (urllib.error.URLError, ConnectionError, TimeoutError) as error:
+      if attempt == retries:
+        raise
+      print(f'{method} {path}: {error}; retrying.', flush=True)
+      time.sleep(15 * attempt)
 
 
 def package_id(asc, app, version_string):
