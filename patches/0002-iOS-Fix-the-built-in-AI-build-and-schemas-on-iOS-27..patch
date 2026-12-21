@@ -23,10 +23,10 @@ Lets //ios/chrome/app build with every app extension disabled.
  6 files changed, 76 insertions(+), 11 deletions(-)
 
 diff --git a/ios/chrome/app/BUILD.gn b/ios/chrome/app/BUILD.gn
-index d412426b9c9ef..7ff4bdcf94b75 100644
+index a75d4eb87f335..afab9df55fd3e 100644
 --- a/ios/chrome/app/BUILD.gn
 +++ b/ios/chrome/app/BUILD.gn
-@@ -1035,6 +1035,9 @@ chrome_app("chrome") {
+@@ -1068,6 +1068,9 @@ chrome_app("chrome") {
  
  if (current_toolchain == default_toolchain && !ios_chrome_generate_order_file) {
    _extension_toolchain = "${current_toolchain}_app_ext"

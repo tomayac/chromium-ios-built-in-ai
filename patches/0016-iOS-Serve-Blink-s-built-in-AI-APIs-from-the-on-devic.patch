@@ -26,7 +26,7 @@ own, with a segment of the Chromium logo.
  .../browser/built_in_ai/model/blink/BUILD.gn  |  26 +
  .../browser/built_in_ai/model/blink/DEPS      |   8 +
  .../model/blink/built_in_ai_manager.h         |  28 +
- .../model/blink/built_in_ai_manager.mm        | 791 ++++++++++++++++++
+ .../model/blink/built_in_ai_manager.mm        | 794 ++++++++++++++++++
  .../built_in_ai/model/blink/engine_client.h   |  74 ++
  .../built_in_ai/model/blink/engine_client.mm  | 123 +++
  ios/chrome/browser/web/model/BUILD.gn         |   8 +
@@ -41,7 +41,7 @@ own, with a segment of the Chromium logo.
  .../ios_content_browser_client_interfaces.mm  |  25 +
  .../content/init/ios_content_main_runner.cc   |  10 +
  ios/web/public/web_client.h                   |   5 +
- 23 files changed, 1248 insertions(+), 3 deletions(-)
+ 23 files changed, 1251 insertions(+), 3 deletions(-)
  create mode 100644 ios/chrome/app/resources/BuiltInAIBlinkIcons.xcassets/AppIcon.appiconset/Contents.json
  create mode 100644 ios/chrome/app/resources/BuiltInAIBlinkIcons.xcassets/AppIcon.appiconset/Icon-1024.png
  create mode 100644 ios/chrome/app/resources/BuiltInAIBlinkIcons.xcassets/Contents.json
@@ -3341,10 +3341,10 @@ index 0000000000000..e5282bf586a5a
 +#endif  // IOS_CHROME_BROWSER_BUILT_IN_AI_MODEL_BLINK_BUILT_IN_AI_MANAGER_H_
 diff --git a/ios/chrome/browser/built_in_ai/model/blink/built_in_ai_manager.mm b/ios/chrome/browser/built_in_ai/model/blink/built_in_ai_manager.mm
 new file mode 100644
-index 0000000000000..de0f2f288e265
+index 0000000000000..58292a135a9c0
 --- /dev/null
 +++ b/ios/chrome/browser/built_in_ai/model/blink/built_in_ai_manager.mm
-@@ -0,0 +1,791 @@
+@@ -0,0 +1,794 @@
 +// Copyright 2026 The Chromium Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -3596,6 +3596,8 @@ index 0000000000000..de0f2f288e265
 +  // blink::mojom::AILanguageModel:
 +  void Prompt(std::vector<AILanguageModelPromptPtr> prompts,
 +              on_device_model::mojom::ResponseConstraintPtr constraint,
++              std::optional<blink::mojom::AILanguageModelThinkingEffort>
++                  thinking_effort,
 +              mojo::PendingRemote<blink::mojom::ModelStreamingResponder>
 +                  pending_responder) override;
 +  void Append(std::vector<AILanguageModelPromptPtr> prompts,
@@ -3953,6 +3955,7 @@ index 0000000000000..de0f2f288e265
 +void LanguageModel::Prompt(
 +    std::vector<AILanguageModelPromptPtr> prompts,
 +    on_device_model::mojom::ResponseConstraintPtr constraint,
++    std::optional<blink::mojom::AILanguageModelThinkingEffort> thinking_effort,
 +    mojo::PendingRemote<blink::mojom::ModelStreamingResponder>
 +        pending_responder) {
 +  mojo::RemoteSetElementId responder_id =
@@ -4346,7 +4349,7 @@ index 0000000000000..168735bf95d45
 +
 +}  // namespace built_in_ai
 diff --git a/ios/chrome/browser/web/model/BUILD.gn b/ios/chrome/browser/web/model/BUILD.gn
-index deb459f455d94..d765b5df91300 100644
+index 1ac5cb2a7c8d9..235f75dc2953a 100644
 --- a/ios/chrome/browser/web/model/BUILD.gn
 +++ b/ios/chrome/browser/web/model/BUILD.gn
 @@ -2,6 +2,7 @@
@@ -4357,7 +4360,7 @@ index deb459f455d94..d765b5df91300 100644
  import("//base/allocator/allocator.gni")
  import("//ios/web/public/js_messaging/optimize_js.gni")
  
-@@ -410,6 +411,13 @@ source_set("web_internal") {
+@@ -421,6 +422,13 @@ source_set("web_internal") {
      deps += [ "//components/heap_profiling/in_process" ]
    }
  
@@ -4386,7 +4389,7 @@ index 3eb0c2ee6246e..0179573a81890 100644
   private:
    // Reference to a view that is attached to a window.
 diff --git a/ios/chrome/browser/web/model/chrome_web_client.mm b/ios/chrome/browser/web/model/chrome_web_client.mm
-index c41129df6349a..435e84c18f9c6 100644
+index f068a319d1b72..3f93c0e4afa50 100644
 --- a/ios/chrome/browser/web/model/chrome_web_client.mm
 +++ b/ios/chrome/browser/web/model/chrome_web_client.mm
 @@ -71,6 +71,10 @@

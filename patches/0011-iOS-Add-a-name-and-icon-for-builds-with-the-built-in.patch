@@ -23,7 +23,7 @@ with the words "Built-In AI". `no_icons` fills the legacy icon slot.
  create mode 100644 ios/chrome/app/resources/BuiltInAIIcons.xcassets/Contents.json
 
 diff --git a/ios/build/chrome_build.gni b/ios/build/chrome_build.gni
-index 880919097bc74..648d6e063afbe 100644
+index 37abb06cdbe27..4aeb5c4b6342e 100644
 --- a/ios/build/chrome_build.gni
 +++ b/ios/build/chrome_build.gni
 @@ -35,6 +35,10 @@ declare_args() {
@@ -38,10 +38,10 @@ index 880919097bc74..648d6e063afbe 100644
    ios_enable_share_extension = true
  
 diff --git a/ios/chrome/app/BUILD.gn b/ios/chrome/app/BUILD.gn
-index 38496c870de6c..d7b89f59461e0 100644
+index 93642bc09d255..c7c9664870406 100644
 --- a/ios/chrome/app/BUILD.gn
 +++ b/ios/chrome/app/BUILD.gn
-@@ -916,6 +916,11 @@ ios_framework_bundle("early_partition_alloc_framework") {
+@@ -949,6 +949,11 @@ ios_framework_bundle("early_partition_alloc_framework") {
    ]
  }
  
@@ -53,7 +53,7 @@ index 38496c870de6c..d7b89f59461e0 100644
  chrome_app("chrome") {
    output_name = chromium_short_name
  
-@@ -1007,6 +1012,7 @@ chrome_app("chrome") {
+@@ -1040,6 +1045,7 @@ chrome_app("chrome") {
      "CHROMIUM_BUNDLE_ID=$ios_chromium_bundle_id",
      "CHROMIUM_HANDOFF_ID=$chromium_handoff_id",
      "CHROMIUM_SHORT_NAME=$chromium_short_name",

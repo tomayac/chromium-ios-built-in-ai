@@ -20,7 +20,7 @@ and the bridge now hands its events to every polyfill that listens.
  ios/chrome/browser/built_in_ai/model/DEPS     |   6 +
  .../browser/built_in_ai/model/blink/BUILD.gn  |   1 +
  .../browser/built_in_ai/model/blink/DEPS      |   1 +
- .../model/blink/built_in_ai_manager.mm        | 163 +++++++++-
+ .../model/blink/built_in_ai_manager.mm        | 164 +++++++++-
  .../model/built_in_ai_embedder_bridge.h       |  79 +++++
  .../model/built_in_ai_embedder_bridge.mm      | 272 ++++++++++++++++
  .../model/built_in_ai_java_script_feature.mm  |  14 +
@@ -32,7 +32,7 @@ and the bridge now hands its events to every polyfill that listens.
  .../embedder/semantic_embedder_service.h      | 155 +++++++++
  .../embedder/semantic_embedder_service.mm     | 302 ++++++++++++++++++
  .../model/resources/built_in_ai_bridge.ts     |  16 +-
- 16 files changed, 1211 insertions(+), 15 deletions(-)
+ 16 files changed, 1212 insertions(+), 15 deletions(-)
  create mode 100644 ios/chrome/browser/built_in_ai/model/DEPS
  create mode 100644 ios/chrome/browser/built_in_ai/model/built_in_ai_embedder_bridge.h
  create mode 100644 ios/chrome/browser/built_in_ai/model/built_in_ai_embedder_bridge.mm
@@ -102,7 +102,7 @@ index baca2f7a44607..96bda559dc562 100644
    "+third_party/blink/public/mojom/ai",
    "+third_party/blink/public/mojom/on_device_translation",
 diff --git a/ios/chrome/browser/built_in_ai/model/blink/built_in_ai_manager.mm b/ios/chrome/browser/built_in_ai/model/blink/built_in_ai_manager.mm
-index 12940d252551c..29cf533a239e4 100644
+index 7c53ded1c8fcb..e4b31562f0e07 100644
 --- a/ios/chrome/browser/built_in_ai/model/blink/built_in_ai_manager.mm
 +++ b/ios/chrome/browser/built_in_ai/model/blink/built_in_ai_manager.mm
 @@ -31,6 +31,9 @@
@@ -209,7 +209,7 @@ index 12940d252551c..29cf533a239e4 100644
  class BuiltInAIManagerImpl;
  
  // One `LanguageModel` session. Blink sends its prompts one turn at a time and
-@@ -704,28 +794,65 @@ void CreateProofreader(
+@@ -706,28 +796,65 @@ void CreateProofreader(
              nullptr);
    }
  
@@ -283,7 +283,7 @@ index 12940d252551c..29cf533a239e4 100644
    }
  
    void CanCreateDecisionModel(
-@@ -751,12 +878,30 @@ void CreateDecisionModel(
+@@ -753,12 +880,31 @@ void CreateDecisionModel(
    friend class base::NoDestructor<BuiltInAIManagerImpl>;
    BuiltInAIManagerImpl() = default;
  
@@ -301,7 +301,8 @@ index 12940d252551c..29cf533a239e4 100644
 +    mojo::PendingRemote<blink::mojom::AISemanticEmbedder> embedder;
 +    embedders_.Add(std::make_unique<SemanticEmbedder>(),
 +                   embedder.InitWithNewPipeAndPassReceiver());
-+    remote->OnResult(std::move(embedder));
++    remote->OnResult(std::move(embedder),
++                     blink::mojom::AISemanticEmbedderInfo::New(2048));
 +  }
 +
    EngineClient engine_;
@@ -314,7 +315,7 @@ index 12940d252551c..29cf533a239e4 100644
    // Models whose engine session is being created.
    std::vector<std::unique_ptr<LanguageModel>> pending_;
  };
-@@ -1056,7 +1201,7 @@ void AppendBlinkFeatures(base::CommandLine& command_line) {
+@@ -1059,7 +1205,7 @@ void AppendBlinkFeatures(base::CommandLine& command_line) {
    constexpr char kSwitch[] = "enable-blink-features";
    constexpr char kFeatures[] =
        "AIPromptAPI,AIPromptAPIMultimodalInput,AISummarizationAPI,AIWriterAPI,"

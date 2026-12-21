@@ -20,7 +20,7 @@ engine entitlements.
  create mode 100644 ui/accelerated_widget_mac/be_layer_hierarchy_host.h
 
 diff --git a/content/gpu/BUILD.gn b/content/gpu/BUILD.gn
-index 15aed10aab990..f5004b70f3b4d 100644
+index cf5266a796cb2..df4c5cd55f204 100644
 --- a/content/gpu/BUILD.gn
 +++ b/content/gpu/BUILD.gn
 @@ -97,6 +97,11 @@ target(link_target_type, "gpu_sources") {
@@ -36,10 +36,10 @@ index 15aed10aab990..f5004b70f3b4d 100644
      deps += [
        "//components/tracing:graphics_provider",
 diff --git a/content/gpu/DEPS b/content/gpu/DEPS
-index aff5ffe833fbd..3a1a6242fa8f0 100644
+index a4cb4e9ab5d62..d114e60bb572b 100644
 --- a/content/gpu/DEPS
 +++ b/content/gpu/DEPS
-@@ -21,6 +21,9 @@ include_rules = [
+@@ -20,6 +20,9 @@ include_rules = [
  # TODO(crbug.com/41326135): Dependencies on ozone should be removed, as content
  # embedded in mus won't be able to talk to the native ozone.
  specific_include_rules = {

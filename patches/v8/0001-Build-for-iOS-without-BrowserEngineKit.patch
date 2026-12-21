@@ -12,10 +12,10 @@ without JIT.
  2 files changed, 9 insertions(+), 2 deletions(-)
 
 diff --git a/BUILD.gn b/BUILD.gn
-index 091e894a474..e41d682f598 100644
+index 4413363a86a..fec9f84ecae 100644
 --- a/BUILD.gn
 +++ b/BUILD.gn
-@@ -1380,6 +1380,12 @@ config("features") {
+@@ -1397,6 +1397,12 @@ config("features") {
      defines += [ "V8_USE_CHECKED_IN_GENERATED_HEADERS" ]
    }
  
@@ -28,7 +28,7 @@ index 091e894a474..e41d682f598 100644
    configs = [
      ":v8_header_features",
      ":cppgc_header_features",
-@@ -5962,7 +5968,7 @@ v8_header_set("v8_internal_headers") {
+@@ -5981,7 +5987,7 @@ v8_header_set("v8_internal_headers") {
  
    # BrowserEngineKit only exists on iOS itself, not on tvOS and other
    # iOS-derived platforms, so we need to check `target_platform` here.

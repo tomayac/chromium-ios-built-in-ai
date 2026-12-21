@@ -138,7 +138,7 @@ index e5282bf586a5a..4566b5fbbf7f2 100644
  
  #endif  // IOS_CHROME_BROWSER_BUILT_IN_AI_MODEL_BLINK_BUILT_IN_AI_MANAGER_H_
 diff --git a/ios/chrome/browser/built_in_ai/model/blink/built_in_ai_manager.mm b/ios/chrome/browser/built_in_ai/model/blink/built_in_ai_manager.mm
-index de0f2f288e265..12940d252551c 100644
+index 58292a135a9c0..7c53ded1c8fcb 100644
 --- a/ios/chrome/browser/built_in_ai/model/blink/built_in_ai_manager.mm
 +++ b/ios/chrome/browser/built_in_ai/model/blink/built_in_ai_manager.mm
 @@ -4,6 +4,8 @@
@@ -468,7 +468,7 @@ index de0f2f288e265..12940d252551c 100644
  class BuiltInAIManagerImpl;
  
  // One `LanguageModel` session. Blink sends its prompts one turn at a time and
-@@ -374,19 +607,28 @@ void CreateLanguageModel(
+@@ -376,19 +609,28 @@ void CreateLanguageModel(
  
    void CanCreateSummarizer(blink::mojom::AISummarizerCreateOptionsPtr options,
                             CanCreateSummarizerCallback callback) override {
@@ -504,7 +504,7 @@ index de0f2f288e265..12940d252551c 100644
    }
  
    void GetLanguageModelParams(
-@@ -400,35 +642,48 @@ void GetLanguageModelParams(
+@@ -402,35 +644,48 @@ void GetLanguageModelParams(
  
    void CanCreateWriter(blink::mojom::AIWriterCreateOptionsPtr options,
                         CanCreateWriterCallback callback) override {
@@ -566,7 +566,7 @@ index de0f2f288e265..12940d252551c 100644
    }
  
    void CanCreateProofreader(blink::mojom::AIProofreaderCreateOptionsPtr options,
-@@ -450,6 +705,7 @@ void CreateProofreader(
+@@ -452,6 +707,7 @@ void CreateProofreader(
    }
  
    void CanCreateSemanticEmbedder(
@@ -574,7 +574,7 @@ index de0f2f288e265..12940d252551c 100644
        CanCreateSemanticEmbedderCallback callback) override {
      std::move(callback).Run(
          ModelAvailabilityCheckResult::kUnavailableFeatureNotEnabled);
-@@ -457,6 +713,7 @@ void CanCreateSemanticEmbedder(
+@@ -459,6 +715,7 @@ void CanCreateSemanticEmbedder(
    void CreateSemanticEmbedder(
        mojo::PendingRemote<blink::mojom::AIManagerCreateSemanticEmbedderClient>
            client,
@@ -582,7 +582,7 @@ index de0f2f288e265..12940d252551c 100644
        mojo::PendingRemote<on_device_model::mojom::DownloadObserver> monitor)
        override {
      mojo::Remote<blink::mojom::AIManagerCreateSemanticEmbedderClient>(
-@@ -465,6 +722,12 @@ void CreateSemanticEmbedder(
+@@ -467,6 +724,12 @@ void CreateSemanticEmbedder(
              blink::mojom::AIManagerCreateClientError::kUnableToCreateSession);
    }
  
@@ -595,7 +595,7 @@ index de0f2f288e265..12940d252551c 100644
    void CanCreateDecisionModel(
        blink::mojom::AIDecisionModelCreateOptionsPtr options,
        CanCreateDecisionModelCallback callback) override {
-@@ -491,6 +754,9 @@ void CreateDecisionModel(
+@@ -493,6 +756,9 @@ void CreateDecisionModel(
    EngineClient engine_;
    mojo::ReceiverSet<blink::mojom::AIManager> receivers_;
    mojo::UniqueReceiverSet<blink::mojom::AILanguageModel> models_;
@@ -605,7 +605,7 @@ index de0f2f288e265..12940d252551c 100644
    // Models whose engine session is being created.
    std::vector<std::unique_ptr<LanguageModel>> pending_;
  };
-@@ -779,10 +1045,18 @@ void BindAIManager(mojo::PendingReceiver<blink::mojom::AIManager> receiver) {
+@@ -782,10 +1048,18 @@ void BindAIManager(mojo::PendingReceiver<blink::mojom::AIManager> receiver) {
    BuiltInAIManagerImpl::Get().Bind(std::move(receiver));
  }
  
@@ -1056,7 +1056,7 @@ index 0000000000000..94df52d834c51
 +#endif  // IOS_CHROME_BROWSER_BUILT_IN_AI_MODEL_BLINK_TRANSLATION_H_
 diff --git a/ios/chrome/browser/built_in_ai/model/blink/translation.mm b/ios/chrome/browser/built_in_ai/model/blink/translation.mm
 new file mode 100644
-index 0000000000000..ea2fb9b28f2de
+index 0000000000000..53003c5d2ea35
 --- /dev/null
 +++ b/ios/chrome/browser/built_in_ai/model/blink/translation.mm
 @@ -0,0 +1,232 @@
@@ -1195,7 +1195,7 @@ index 0000000000000..ea2fb9b28f2de
 +                    blink::mojom::CreateTranslatorResult::NewError(
 +                        blink::mojom::CreateTranslatorError::
 +                            kFailedToCreateTranslator),
-+                    nullptr, nullptr);
++                    nullptr, nullptr, std::nullopt);
 +                // Not right away: its engine client is still delivering this.
 +                base::SequencedTaskRunner::GetCurrentDefault()->DeleteSoon(
 +                    FROM_HERE, std::move(translator));
@@ -1211,7 +1211,7 @@ index 0000000000000..ea2fb9b28f2de
 +              client->OnResult(
 +                  blink::mojom::CreateTranslatorResult::NewTranslator(
 +                      std::move(remote)),
-+                  std::move(source), std::move(target));
++                  std::move(source), std::move(target), std::nullopt);
 +            },
 +            std::move(translator),
 +            mojo::Remote<blink::mojom::TranslationManagerCreateTranslatorClient>(
@@ -1293,10 +1293,10 @@ index 0000000000000..ea2fb9b28f2de
 +
 +}  // namespace built_in_ai
 diff --git a/ios/chrome/browser/web/model/BUILD.gn b/ios/chrome/browser/web/model/BUILD.gn
-index d765b5df91300..6541a8ed9820c 100644
+index 235f75dc2953a..0eb6d03cdaca9 100644
 --- a/ios/chrome/browser/web/model/BUILD.gn
 +++ b/ios/chrome/browser/web/model/BUILD.gn
-@@ -413,6 +413,7 @@ source_set("web_internal") {
+@@ -424,6 +424,7 @@ source_set("web_internal") {
  
    if (use_blink) {
      deps += [
@@ -1305,10 +1305,10 @@ index d765b5df91300..6541a8ed9820c 100644
        "//third_party/blink/public/mojom:mojom_platform",
      ]
 diff --git a/ios/chrome/browser/web/model/chrome_main_parts.mm b/ios/chrome/browser/web/model/chrome_main_parts.mm
-index c282c5fc9bf52..964c50f2d9b24 100644
+index aca75545b46eb..30e26f25d4ab2 100644
 --- a/ios/chrome/browser/web/model/chrome_main_parts.mm
 +++ b/ios/chrome/browser/web/model/chrome_main_parts.mm
-@@ -15,6 +15,7 @@
+@@ -17,6 +17,7 @@
  #import "base/features.h"
  #import "base/files/file_path.h"
  #import "base/ios/ios_util.h"
@@ -1316,15 +1316,15 @@ index c282c5fc9bf52..964c50f2d9b24 100644
  #import "base/memory/ptr_util.h"
  #import "base/metrics/histogram_functions.h"
  #import "base/metrics/user_metrics.h"
-@@ -56,6 +57,7 @@
- #import "components/variations/variations_switches.h"
+@@ -55,6 +56,7 @@
+ #import "components/variations/variations_ids_provider.h"
  #import "components/webui/flags/pref_service_flags_storage.h"
  #import "ios/chrome/browser/application_context/model/application_context_impl.h"
 +#import "ios/chrome/browser/built_in_ai/model/features.h"
  #import "ios/chrome/browser/crash_report/model/crash_helper.h"
  #import "ios/chrome/browser/first_run/model/first_run.h"
  #import "ios/chrome/browser/flags/about_flags.h"
-@@ -100,6 +102,11 @@
+@@ -99,6 +101,11 @@
  #import "ios/chrome/browser/tracing/ios_tracing_controller.h"
  #endif
  
@@ -1336,7 +1336,7 @@ index c282c5fc9bf52..964c50f2d9b24 100644
  namespace {}  // namespace
  
  IOSChromeMainParts::IOSChromeMainParts(
-@@ -295,6 +302,15 @@
+@@ -297,6 +304,15 @@
  void IOSChromeMainParts::PreMainMessageLoopRun() {
    application_context_->PreMainMessageLoopRun();
  
@@ -1353,7 +1353,7 @@ index c282c5fc9bf52..964c50f2d9b24 100644
    base::ThreadPool::PostTask(
        FROM_HERE, {base::MayBlock(), base::TaskPriority::BEST_EFFORT},
 diff --git a/ios/chrome/browser/web/model/chrome_web_client.mm b/ios/chrome/browser/web/model/chrome_web_client.mm
-index 435e84c18f9c6..d2d51f3ccaf1c 100644
+index 3f93c0e4afa50..f69d299f98ba4 100644
 --- a/ios/chrome/browser/web/model/chrome_web_client.mm
 +++ b/ios/chrome/browser/web/model/chrome_web_client.mm
 @@ -72,8 +72,11 @@

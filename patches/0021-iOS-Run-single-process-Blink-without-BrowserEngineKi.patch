@@ -46,7 +46,7 @@ the code, and `base` passes it on to everything that uses it.
  24 files changed, 204 insertions(+), 57 deletions(-)
 
 diff --git a/base/BUILD.gn b/base/BUILD.gn
-index 76fb572811d09..8f21d33c5a33c 100644
+index ce01ff2a30de7..661480f9ea248 100644
 --- a/base/BUILD.gn
 +++ b/base/BUILD.gn
 @@ -1167,7 +1167,6 @@ component("base") {
@@ -57,7 +57,7 @@ index 76fb572811d09..8f21d33c5a33c 100644
      "//build/config/compiler:compiler_buildflags",
      "//third_party/modp_b64",
    ]
-@@ -1211,6 +1210,9 @@ component("base") {
+@@ -1215,6 +1214,9 @@ component("base") {
      "//base/numerics",
      "//base/third_party/icu",
      "//build:chromecast_buildflags",
@@ -67,7 +67,7 @@ index 76fb572811d09..8f21d33c5a33c 100644
      "//build:robolectric_buildflags",
      "//third_party/abseil-cpp:absl",
    ]
-@@ -2390,7 +2392,7 @@ component("base") {
+@@ -2399,7 +2401,7 @@ component("base") {
          "message_loop/message_pump_kqueue.cc",
          "message_loop/message_pump_kqueue.h",
        ]
@@ -89,12 +89,12 @@ index d9d25b20613f3..a6e8a95211def 100644
  // This file defines wrappers to allow C++ code to hold references to
  // Objective-C objects (either strong or weak) without being Objective-C++ code
 diff --git a/base/apple/owned_objc_types.h b/base/apple/owned_objc_types.h
-index c1c942137d212..80d1e40a4d06e 100644
+index 63ffadb3a6adf..4b25da1543ed2 100644
 --- a/base/apple/owned_objc_types.h
 +++ b/base/apple/owned_objc_types.h
-@@ -26,11 +26,11 @@ GENERATE_STRONG_OBJC_TYPE(NSEvent)
- GENERATE_STRONG_OBJC_TYPE(NSObject)
+@@ -28,11 +28,11 @@ GENERATE_STRONG_OBJC_TYPE(NSObject)
  GENERATE_STRONG_OBJC_TYPE(UIEvent)
+ GENERATE_STRONG_OBJC_TYPE(UIImage)
  #if BUILDFLAG(USE_BLINK)
 -#if BUILDFLAG(IS_IOS_TVOS)
 +#if !BUILDFLAG(USE_BROWSER_ENGINE_KIT)
@@ -135,10 +135,10 @@ index dac089f10e420..34331418d850c 100644
  #else
    return kevent64(kq, changelist, nchanges, eventlist, nevents, flags, nullptr);
 diff --git a/build/BUILD.gn b/build/BUILD.gn
-index 3cddfa5da50a4..d2dbc2ba7b49c 100644
+index 3de2075933e75..17d19daa95486 100644
 --- a/build/BUILD.gn
 +++ b/build/BUILD.gn
-@@ -89,7 +89,11 @@ buildflag_header("robolectric_buildflags") {
+@@ -90,7 +90,11 @@ buildflag_header("robolectric_buildflags") {
  buildflag_header("ios_buildflags") {
    header = "ios_buildflags.h"
    _is_ios_app_extension = is_ios && ios_is_app_extension
@@ -169,7 +169,7 @@ index e1f469c135e77..b6144e1a701c2 100644
 +  use_browser_engine_kit = use_blink && target_platform == "iphoneos"
 +}
 diff --git a/components/input/web_input_event_builders_ios.mm b/components/input/web_input_event_builders_ios.mm
-index f2fc462c9b6a7..e5a3f93ced11a 100644
+index b14ecfe512e6b..079d2a86200d4 100644
 --- a/components/input/web_input_event_builders_ios.mm
 +++ b/components/input/web_input_event_builders_ios.mm
 @@ -11,6 +11,7 @@
@@ -199,10 +199,10 @@ index f2fc462c9b6a7..e5a3f93ced11a 100644
    CHECK(press);
  
 diff --git a/content/browser/BUILD.gn b/content/browser/BUILD.gn
-index 0666c02290887..05bf89028c681 100644
+index ff9bdd1d9aa5b..cdf0df22cf0d6 100644
 --- a/content/browser/BUILD.gn
 +++ b/content/browser/BUILD.gn
-@@ -2826,7 +2826,6 @@ source_set("browser") {
+@@ -2832,7 +2832,6 @@ source_set("browser") {
  
      if (target_platform == "iphoneos") {
        sources += [
@@ -210,7 +210,7 @@ index 0666c02290887..05bf89028c681 100644
          "date_time_chooser/ios/date_time_chooser_coordinator.h",
          "date_time_chooser/ios/date_time_chooser_coordinator.mm",
          "date_time_chooser/ios/date_time_chooser_delegate.h",
-@@ -2838,12 +2837,20 @@ source_set("browser") {
+@@ -2844,12 +2843,20 @@ source_set("browser") {
          "date_time_chooser/ios/date_time_chooser_util.mm",
          "date_time_chooser/ios/date_time_chooser_view_controller.h",
          "date_time_chooser/ios/date_time_chooser_view_controller.mm",
@@ -560,7 +560,7 @@ index 122735282a3cf..53f77b62ff1e5 100644
        (state.flags & ui::TEXT_INPUT_FLAG_HAVE_PREVIOUS_FOCUSABLE_ELEMENT) != 0;
    _nextAccessoryButton.enabled =
 diff --git a/content/gpu/BUILD.gn b/content/gpu/BUILD.gn
-index f5004b70f3b4d..b6986d5c05b59 100644
+index df4c5cd55f204..6276f8b053b68 100644
 --- a/content/gpu/BUILD.gn
 +++ b/content/gpu/BUILD.gn
 @@ -99,7 +99,10 @@ target(link_target_type, "gpu_sources") {
@@ -662,10 +662,10 @@ index a97445dea4c23..14bcfda24fe47 100644
  #endif
  };
 diff --git a/gpu/ipc/service/BUILD.gn b/gpu/ipc/service/BUILD.gn
-index 86a6d2345caae..8c4eb611e0958 100644
+index a283079f181f2..c43b2b471781f 100644
 --- a/gpu/ipc/service/BUILD.gn
 +++ b/gpu/ipc/service/BUILD.gn
-@@ -121,7 +121,10 @@ component("service") {
+@@ -119,7 +119,10 @@ component("service") {
        "image_transport_surface_overlay_mac.h",
        "image_transport_surface_overlay_mac.mm",
      ]
@@ -702,11 +702,11 @@ index 6ea6c1130663f..ae38a59c0597c 100644
  #endif
  
 diff --git a/gpu/ipc/service/image_transport_surface_overlay_mac.mm b/gpu/ipc/service/image_transport_surface_overlay_mac.mm
-index c02ab8e9b6d2e..a39a8052d11f4 100644
+index f9c1e0c20adc4..eb9cd992e90bc 100644
 --- a/gpu/ipc/service/image_transport_surface_overlay_mac.mm
 +++ b/gpu/ipc/service/image_transport_surface_overlay_mac.mm
-@@ -31,8 +31,12 @@
- #include "ui/gfx/overlay_plane_data.h"
+@@ -32,8 +32,12 @@
+ #include "ui/gfx/switches.h"
  #include "ui/gl/ca_renderer_layer_params.h"
  
 -#if BUILDFLAG(IS_IOS) && !BUILDFLAG(IS_IOS_TVOS)
@@ -719,7 +719,7 @@ index c02ab8e9b6d2e..a39a8052d11f4 100644
  #endif
  
  #if BUILDFLAG(SKIA_USE_DAWN)
-@@ -125,7 +129,7 @@ void BufferPresented(base::WeakPtr<gpu::ImageTransportSurfaceOverlayMacEGL>
+@@ -126,7 +130,7 @@ void BufferPresented(base::WeakPtr<gpu::ImageTransportSurfaceOverlayMacEGL>
        !av_disabled_at_command_line, std::move(buffer_presented_callback),
        std::move(gl_make_current_callback), GetMTLDevice(context_state));
  
@@ -728,7 +728,7 @@ index c02ab8e9b6d2e..a39a8052d11f4 100644
    // The BELayerHierarchy needs to be created on a thread that supports
    // libdispatch, so we proxy over to the main dispatch queue to do that.
    CALayer* root_ca_layer = ca_layer_tree_coordinator_->root_ca_layer();
-@@ -142,6 +146,14 @@ void BufferPresented(base::WeakPtr<gpu::ImageTransportSurfaceOverlayMacEGL>
+@@ -143,6 +147,14 @@ void BufferPresented(base::WeakPtr<gpu::ImageTransportSurfaceOverlayMacEGL>
    CHECK(transport);
    transport->ForwardBELayerHierarchyToBrowser(surface_handle,
                                                ipc_representation);
@@ -743,7 +743,7 @@ index c02ab8e9b6d2e..a39a8052d11f4 100644
  #endif
  }
  
-@@ -163,7 +175,7 @@ void BufferPresented(base::WeakPtr<gpu::ImageTransportSurfaceOverlayMacEGL>
+@@ -164,7 +176,7 @@ void BufferPresented(base::WeakPtr<gpu::ImageTransportSurfaceOverlayMacEGL>
  ImageTransportSurfaceOverlayMacEGL::~ImageTransportSurfaceOverlayMacEGL() {
    ca_layer_tree_coordinator_.reset();
  
@@ -966,7 +966,7 @@ index 97c8442a853bc..8b94ffd62179c 100644
  
  }  // namespace ui
 diff --git a/ui/gfx/native_ui_types.h b/ui/gfx/native_ui_types.h
-index 8c3e860d16902..3a5d9fa660bdc 100644
+index c629d69b9ef2c..f6a5b2630e246 100644
 --- a/ui/gfx/native_ui_types.h
 +++ b/ui/gfx/native_ui_types.h
 @@ -12,6 +12,7 @@
@@ -977,7 +977,7 @@ index 8c3e860d16902..3a5d9fa660bdc 100644
  
  #if BUILDFLAG(IS_ANDROID)
  #include "base/android/scoped_java_ref.h"
-@@ -128,13 +129,13 @@ using NativeCursor = void*;
+@@ -119,13 +120,13 @@ using NativeCursor = void*;
  using NativeView = base::apple::WeakUIView;
  using NativeWindow = base::apple::WeakUIWindow;
  #if BUILDFLAG(USE_BLINK)
